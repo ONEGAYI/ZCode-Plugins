@@ -10,6 +10,7 @@ export async function loadConfig(values = {}) {
     authDataDir,
     zcodeAppVersion: process.env.ZCODE_APP_VERSION,
     artifactDbPath: values['artifact-db'] ?? process.env.ZCODE_APP_MCP_ARTIFACT_DB ?? supplied.artifactDbPath ?? join(values.config ? dirname(resolve(values.config)) : authDataDir, 'artifacts.sqlite'),
+    gitlabHosts: supplied.gitlabHosts,
     gatewayConfigPath: values['gateway-config'] ?? supplied.gatewayConfigPath,
     indexDbPath: values['index-db'] ?? process.env.ZCODE_APP_MCP_INDEX_DB ?? supplied.indexDbPath ?? join(root, 'v2', 'tasks-index.sqlite'),
     sessionDbPath: values['session-db'] ?? process.env.ZCODE_APP_MCP_SESSION_DB ?? supplied.sessionDbPath ?? join(root, 'cli', 'db', 'db.sqlite')

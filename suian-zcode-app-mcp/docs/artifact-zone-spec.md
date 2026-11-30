@@ -137,19 +137,27 @@ server 宣告 `capabilities.resources.subscribe` 并注册单一信号资源 `su
 
 页面把订阅只当"有变化"信号：收到通知后重拉列表，停留在详情视图时同步重拉当前详情，数据一律经 `get_artifacts` 工具按当前会话拉取（不产生模型请求、不写聊天历史）；refresh 进行中收到新信号合并为完成后补拉一次。桥缺 subscribeResource/onResourceUpdated（旧宿主或无桥环境）时静默跳过订阅，不产生新报错，手动刷新行为不变。宿主侧订阅由 agent 按 (server, uri) 引用计数聚合转发，多面板共享订阅不因单面板销毁而互斥退订。研究与上游源码依据见 [实时刷新研究](artifact-live-refresh-research.md)，验证证据见 [实时刷新证据](artifact-live-refresh-evidence.json)。真实 Desktop 端到端实测（自动刷新时延、切 tab 连续性）为遗留验收项。
 
-## 面板 PR/议题实时状态（gh 通道）
+## 面板 PR、MR 与议题实时状态
 
-PR 条目的实时状态由插件 server 端经本机 `gh` CLI 子进程拉取（`gh pr view <url> --json state,isDraft,mergeable,additions,deletions`）；议题条目同机制拉取（`gh issue view <url> --json state,comments`，comments 实际为不含主帖的完整评论对象数组，服务端归并为评论条数）。通道为面板专用：`get_pr_statuses` 工具默认禁用，UI 能力协商成功后以 `visibility=['app']` 启用，模型侧不可见；`get_artifacts` 列表纯本地读取，详情的会话条目仍查询原 Host 实时状态（可能恢复会话并同步索引），两者都不触发本通道的 GitHub 拉取。拉取只挂在面板标准刷新时机（列表刷新按钮、订阅信号触发的 refresh、详情打开与刷新），不轮询；PR 与议题 refs 经同一次调用的 refs/issue_refs 两分支往返，普通规模单次刷新只发一次请求。服务端校验单数组至多 200 条，超出整批拒绝；面板按 ≤200 分片多次调用并合并结果，避免大批量时所有条目失去状态。
+GitHub PR 和议题继续用本机 `gh pr view <url> --json state,isDraft,mergeable,additions,deletions` 和 `gh issue view <url> --json state,comments` 查询。GitHub 地址仍限于 `github.com` 和 `www.github.com`。议题查询返回的评论对象数组不含主帖，服务端归并为评论条数。
 
-state/isDraft/mergeable 归并为五种展示状态 open/draft/conflict/merged/closed，优先级 merged、closed > conflict（mergeable=CONFLICTING）> draft > open。首页以状态图形替换默认 PR 图标、不出现状态文字，行尾右对齐显示增删行数（绿 +N、红 -M）；详情页显示状态文字与增删行数。
+GitLab MR 登记为 `kind: pr`。服务端只查询 `gitlab.com` 和外置配置 `gitlabHosts` 中显式列出的实例。自建实例可附部署子路径，匹配后从链接剥离该前缀，再解析项目路径（含多级组）和项目内编号。查询使用本机 `glab api --hostname <host> --method GET projects/<encoded-project>/merge_requests/<iid>` 读取[单个 MR](https://docs.gitlab.com/api/merge_requests/#retrieve-a-merge-request)，不根据当前目录、链接的查询参数或其它域名猜测实例。两种 CLI 使用各自本机的登录态；插件不提取或保存凭证。仅在工件查询的 `glab` 子进程中关闭彩色输出、遥测和自动更新检查。部署与登录见[配置说明](../skills/configuration/SKILL.md#查询-gitlab-mr)。
+
+GitLab MR 链接可省略网页端口，也可显式填写协议默认端口（HTTPS 443、HTTP 80）。链接使用非默认网页端口时仍可打开原地址，但返回 `mr_status_unsupported_port`，不启动 `glab`、不使用或生成状态快照。API 端口仍由 `glab` 配置决定。
+
+`get_pr_statuses` 默认禁用，UI 能力协商后仅以 `visibility=['app']` 启用。它只在面板的列表刷新、订阅信号、详情打开和刷新时调用，不轮询。GitHub PR 和 GitLab MR 共用 `refs`，`issue_refs` 仍只查询 GitHub 议题；单数组上限 200 条，面板超限分片并合并结果。`get_artifacts` 不触发 GitHub 或 GitLab 查询；会话详情仍会访问原 Host，可能恢复会话并同步索引。
+
+PR 和 MR 共用五种展示状态，优先级为已合并／已关闭 > 冲突 > 草稿 > 开放。GitHub 使用 `state/isDraft/mergeable`；GitLab 使用 `state/draft/detailed_merge_status`，仅确认为 `conflict` 才按冲突展示，缺少详细状态的旧版使用 `has_conflicts`。无法识别的 MR 状态按无状态处理。列表和详情标题显示图标，详情在长链接和时间之前显示「PR 状态」或「MR 状态」。只有 GitHub PR 显示增删行数（绿 +N、红 -M）；GitLab MR 不显示行数。没有可用状态时，使用绿色默认图标，不标为开放；PR/MR 中紫色表示已合并。
 
 议题 state 只有 OPEN/CLOSED，归并为 open/closed 两种。首页以状态图形（开放为绿色圆点、已关闭为紫色圆内对勾）替换默认议题图标、不出现状态文字，行尾右对齐显示会话气泡图形与评论数数字；详情页显示状态文字与评论数（不含主帖）。
 
-**首屏使用最近成功快照，再由状态通道更新**。正式服务将快照保存在工件库的可选 `artifact_status` 表中，缓存键包含类别和 ref；同一 URL 作为 PR 与议题时，两份快照互不污染。旧版 schema 1 工件库可直接读取，首次保存状态时创建附加表；缓存不改变工件 revision、登记内容或历史断点快照。`get_artifacts` 的 PR/议题条目附带可选 `github_status`，`fetched_at` 为最近成功查询时间；读取本地快照不触发网络。页面在首次绘制条目前使用快照，不等待 GitHub 回执；没有快照才显示默认图标。
+**首屏使用最近成功快照，再由状态通道更新**。快照保存在工件库的可选 `artifact_status` 表中，GitHub 继续用类别和 ref 区分，MR 另按部署前缀区分。旧版 schema 1 工件库无需迁移；缓存不改变工件 revision、登记内容或历史断点快照。`get_artifacts` 附带可选 `github_status` 或 `gitlab_status`，后者只含 `provider: gitlab`、`status` 和最近成功查询时间 `fetched_at`。移除自建实例或改部署前缀并重新连接后，不再使用旧配置对应的快照。
 
-**失败与超时分别处理**。gh 失败或未认证时清除该类别、该 ref 的持久化缓存，图标回默认；非 GitHub 引用直接返回错误，不起子进程。面板到工具的整次调用失败（callTool 拒绝或 isError）将本批条目标为错误，清除当前页面的状态与数字，下一次成功刷新恢复。拉取超时（默认 5 秒）沿用旧成功快照，并显示黄色钟表及数据时间；没有旧数据时按出错处理。缓存存储失败直接报错，不伪装成 gh 失败。
+**失败与超时分别处理**。CLI 不可用、未认证、无权限或查询失败时，清除该查询的快照，回退默认图标。不支持的链接不启动 CLI；`gitlabHosts` 格式无效时只停用自建实例查询，对相应 MR 返回 `mr_status_invalid_config`，不影响其他实例或其他 MCP 工具。`glab` 原始错误输出不进工具回执或缓存。面板到工具的整次调用失败将本批条目标为错误、清除当前页面的状态与数字，下一次成功刷新恢复。超时（默认 5 秒）沿用旧成功快照，并显示黄色钟表及数据时间；无旧快照时按失败处理。缓存存储失败单独报错。
 
-缓存带成功时间戳，新鲜期（默认 60 秒）内命中不再起子进程，重建服务后仍有效；在途请求按类别与 ref 合并。gh 桩、可控时钟及真实 SQLite 覆盖跨服务实例、新鲜期、超时和失败清除；真实浏览器延迟网络回执，验证首屏直接显示已保存图标，回执到来后更新。Desktop 原生宿主的真机验收另行留证。
+新鲜期（默认 60 秒）内命中缓存不再启动 CLI，重建服务后仍有效；在途请求按查询键合并。CLI 桩、可控时钟和真实 SQLite 覆盖跨服务实例、新鲜期、超时和失败清除。Chromium 通过正式 MCP 注册页面和隔离的 `glab` 验证显式域名、登录态、首屏和失败回退；真实仓库与 Desktop 验收另行留证。
+
+在插件根运行 `node --test tests/artifact-mr.browser.mjs` 可单独回归 MR 面板。需要已有 Playwright 和 Chromium；若 Playwright 安装在别处，用 `SUIAN_APP_MCP_PLAYWRIGHT_MODULE` 指向其模块路径。脚本用隔离 SQLite、真实 MCP 和 CLI 桩，不访问真实仓库或凭证。
 
 ## 面板本机定位（文件资源管理器）
 

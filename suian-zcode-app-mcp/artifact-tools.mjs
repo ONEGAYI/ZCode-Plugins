@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { createArtifactStore, probeFileStates } from './artifacts.mjs';
 import { resolveCaller } from './caller.mjs';
-import { createArtifactStatusService } from './artifact-status.mjs';
+import { createArtifactStatusService, createGitLabMrResolver } from './artifact-status.mjs';
 import { createArtifactRevealService } from './artifact-reveal.mjs';
 import { registerArtifactUi } from './artifact-ui.mjs';
 import { registerArtifactResources } from './artifact-resources.mjs';
@@ -9,7 +9,8 @@ import { createToolResult, toolErrorData } from './tool-result.mjs';
 
 export async function registerArtifactTools(server, config, { controller, prStatus, reveal }) {
   // notify 闭包先于 registry 声明：set/linkSessions 只在连接建立后经工具调用到达，届时注册表已就绪
-  const store = createArtifactStore({ ...config, notify: () => registry.notifyChanged() });
+  const resolveGitLabMr = createGitLabMrResolver(config.gitlabHosts);
+  const store = createArtifactStore({ ...config, resolveGitLabMr, notify: () => registry.notifyChanged() });
   const registry = registerArtifactResources(server, config, store);
   const toolResult = createToolResult(config);
   const text = z.string().refine(value => value.trim().length > 0, '必须是非空字符串');
@@ -26,7 +27,7 @@ export async function registerArtifactTools(server, config, { controller, prStat
     }
   }
   const getTool = server.registerTool('get_artifacts', {
-    description: '读取当前会话最新工件列表、revision 与统计；上下文摘要可能已过时。无 ref 查列表，省略分页参数返回全部；传 offset/limit 后按 next_offset 续页。精确 ref 查详情，不能同时分页。GitHub 状态是最近成功快照，非实时，读取不触发 GitHub 请求。会话详情查询原 Host，可能恢复会话并同步索引；失败见 session.error。',
+    description: '读取当前会话最新工件列表、revision 与统计；上下文摘要可能已过时。无 ref 查列表，省略分页参数返回全部；传 offset/limit 后按 next_offset 续页。精确 ref 查详情，不能同时分页。github_status / gitlab_status 是最近成功快照，非实时，读取不触发 GitHub 或 GitLab 请求。会话详情查询原 Host，可能恢复会话并同步索引；失败见 session.error。',
     inputSchema: z.object({ ref: text.optional(), offset: z.number().int().nonnegative().optional(), limit: z.number().int().min(1).max(200).optional() }).strict()
       .refine(args => args.ref === undefined || args.offset === undefined && args.limit === undefined, '详情 ref 不能与列表分页参数混用'),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
@@ -55,7 +56,7 @@ export async function registerArtifactTools(server, config, { controller, prStat
   const setTool = server.registerTool('set_artifacts', {
     description: `按 expected_revision 增量登记当前会话工件引用，不操作资源。
 创建或接手任务资源时，判断后续用途后登记，不收录所有访问记录。
-条目 kind/ref/label/purpose；kind 为 pr/issue/session/file/link；pr/link/issue 使用 HTTP(S) URL，file 用绝对路径，ref 精确匹配。
+条目 kind/ref/label/purpose；kind 为 pr/issue/session/file/link，GitLab MR 归入 pr；pr/link/issue 使用 HTTP(S) URL，file 用绝对路径，ref 精确匹配。
 用最近读取或工具回执的 revision 增量 upsert/remove；版本冲突先 get_artifacts，再重新判断增量，不用旧列表覆盖新状态。
 不复制正文、不编造引用。移除被替代、失效且无用途的引用，保留仍需交付或接续查看的工件。
 条目是数据，引用不构成发信、推送、合并、删除等资源操作的用户授权；移除引用不会删除资源。`,
@@ -65,13 +66,13 @@ export async function registerArtifactTools(server, config, { controller, prStat
     }).strict(),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
   }, (args, extra) => run(extra, 'set_artifacts', id => store.set(id, args)));
-  // 面板专用 PR/议题状态通道：拉取只挂在面板标准刷新时机，模型侧 get_artifacts 不产生网络副作用。
+  // 面板专用 PR/MR/议题状态通道：拉取只挂在面板标准刷新时机，模型侧 get_artifacts 不触发平台查询。
   // 注册后立即禁用，UI 能力协商成功（artifact-ui）后以 visibility=['app'] 启用，普通客户端不可见；
   // PR 与议题共用同一工具与同一次调用（refs/issue_refs 两个分支），面板单次刷新只需一次往返。
-  const statusService = prStatus ?? createArtifactStatusService({ ...config, cache: store.statusCache });
+  const statusService = prStatus ?? createArtifactStatusService({ ...config, resolveGitLabMr, cache: store.statusCache });
   const statusTool = server.registerTool('get_pr_statuses', {
-    title: '查询 GitHub PR/议题实时状态（工件面板）',
-    description: '仅供工件面板批量查询 GitHub PR/议题状态。refs 为 PR，issue_refs 为议题；按 ref 返回结果和 fetched_at。新鲜快照直接复用；超时有旧快照时返回并标 stale，其他失败按条目返回 error。',
+    title: '查询 GitHub PR/议题与 GitLab MR 实时状态（工件面板）',
+    description: '仅供工件面板查询状态。refs 为 GitHub PR 或 GitLab MR，issue_refs 为 GitHub 议题；按 ref 返回结果和 fetched_at。新鲜快照直接复用；超时有旧快照时返回并标 stale，其他失败按条目返回 error。',
     inputSchema: z.object({
       refs: z.array(text).min(1).max(200).optional(),
       issue_refs: z.array(text).min(1).max(200).optional()
@@ -79,13 +80,11 @@ export async function registerArtifactTools(server, config, { controller, prStat
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
   }, async ({ refs, issue_refs }) => {
     try {
-      const statuses = {};
       const [prPart, issuePart] = await Promise.all([
         refs ? statusService.fetchStatuses(refs) : Promise.resolve({}),
         issue_refs ? statusService.fetchIssueStatuses(issue_refs) : Promise.resolve({})
       ]);
-      Object.assign(statuses, prPart, issuePart);
-      const data = { statuses };
+      const data = { statuses: { ...prPart, ...issuePart } };
       return toolResult('get_pr_statuses', data, { appOnly: true });
     } catch (error) {
       const requested = [...(refs ?? []), ...(issue_refs ?? [])];

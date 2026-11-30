@@ -170,6 +170,8 @@ npm ci --ignore-scripts --no-fund --no-audit
 
 原生工件默认放在 dataPath/artifacts.sqlite；源码模式使用 ~/.zcode/tools/suian-zcode-app-mcp/artifacts.sqlite。Hook 与 MCP 读取同一外置配置。仅手动添加 stdio 服务不会加载 Hook 或侧栏，完整 demo 推荐原生插件安装。
 
+工件面板通过本机 `gh` 查询 GitHub PR 和议题，通过本机 `glab` 查询 GitLab MR，复用各自的登录态。GitLab MR 登记为 `kind: pr`，显示状态但不显示增删行数。`gitlab.com` 不需要额外配置，自建实例需在插件 `dataPath/config.json` 设置 `gitlabHosts`；见[登录与配置](skills/configuration/SKILL.md#查询-gitlab-mr)。
+
 ### 调用示例
 
 ```json
