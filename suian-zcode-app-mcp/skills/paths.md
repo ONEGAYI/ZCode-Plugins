@@ -2,7 +2,7 @@
 
 原生调用时，从 `${ZCODE_SKILL_DIR}` 向上两级得到插件根；源码兼容入口读取时沿用已确定的根。用 zcode plugins list --json 按完整 id 核对 rootPath、dataPath、enabled；CLI 不在 PATH 时按公共 setup 使用实际 Desktop 随包 CLI。
 
-原生配置位于 dataPath/config.json，通过 .mcp.json 的 --config 传给 CLI，工件 Hook 也使用该文件；授权状态默认在 dataPath/auth。可设置 indexDbPath、sessionDbPath、artifactDbPath、gatewayConfigPath、authDataDir。CLI 参数优先于对应环境变量和配置，环境变量只覆盖对应数据库与授权路径；已有设置保留。
+原生配置位于 dataPath/config.json，通过 .mcp.json 的 --config 传给 CLI，工件 Hook 也使用该文件；授权状态默认在 dataPath/auth。可设置 indexDbPath、sessionDbPath、artifactDbPath、gatewayConfigPath、authDataDir；自建 GitLab 的 gitlabHosts 见[配置说明](configuration/SKILL.md#查询-gitlab-mr)。CLI 参数优先于对应环境变量和配置，环境变量只覆盖对应数据库与授权路径；已有设置保留。
 
 未指定时数据库仍为当前用户 ~/.zcode/v2/tasks-index.sqlite 与 ~/.zcode/cli/db/db.sqlite；网关默认 ~/.zcode/tools/suian-zcode-gateway/config.json。原生缺外置配置时先初始化，不在版本缓存里存配置或授权。
 

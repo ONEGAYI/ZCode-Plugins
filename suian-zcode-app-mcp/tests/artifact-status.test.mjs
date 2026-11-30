@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { fixture } from './fixtures.mjs';
 import { createArtifactStatusService, mergePrStatus, mergeIssueState } from '../artifact-status.mjs';
+import { loadConfig } from '../config.mjs';
 
 const GH_REF = 'https://github.com/onegayi/zcode-plugins/pull/68';
 const OPEN_PR = { state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', additions: 12, deletions: 3 };
@@ -13,6 +16,8 @@ const GH_ISSUE_REF = 'https://github.com/onegayi/zcode-plugins/issues/70';
 const commentList = length => Array.from({ length }, (_, i) => ({ author: 'u' + i }));
 const OPEN_ISSUE = { state: 'OPEN', comments: commentList(4) };
 const GH_ISSUE_ARGS = ['issue', 'view', GH_ISSUE_REF, '--json', 'state,comments'];
+const GL_REF = 'https://gitlab.com/team/backend/-/merge_requests/42';
+const GL_SELF_REF = 'https://gitlab.example.org/platform/build/tools/-/merge_requests/12/diffs?version=1#notes';
 
 // 可切换行为的 gh 桩：按当前模式分发，集中记录调用，服务超时/失败语义不依赖真实网络
 function switchableGh(modes) {
@@ -37,6 +42,69 @@ test('成功拉取透传 gh 参数并归并字段', async () => {
   assert.equal(gh.calls.length, 1);
   assert.deepEqual(gh.calls[0].args, GH_ARGS);
   assert.deepEqual(statuses[GH_REF], { status: 'open', additions: 12, deletions: 3, fetched_at: 42 });
+});
+
+test('混合批次保留 GitHub 查询，并按 MR 链接指定 glab 的实例、项目和编号', async () => {
+  const gh = switchableGh({ ok: resolveGh(() => OPEN_PR) }), glabCalls = [];
+  const service = createArtifactStatusService({ runGh: gh.runGh, now: () => 42, gitlabHosts: ['GitLab.Example.Org'],
+    runGlab: async args => {
+      glabCalls.push(args);
+      return JSON.stringify(args[2] === 'gitlab.com' ? { state: 'merged' } : { state: 'opened', draft: true });
+    }
+  });
+  const statuses = await service.fetchStatuses([GH_REF, GL_REF, GL_SELF_REF]);
+  assert.deepEqual(gh.calls.map(call => call.args), [GH_ARGS]);
+  assert.deepEqual(glabCalls, [
+    ['api', '--hostname', 'gitlab.com', '--method', 'GET', 'projects/team%2Fbackend/merge_requests/42'],
+    ['api', '--hostname', 'gitlab.example.org', '--method', 'GET', 'projects/platform%2Fbuild%2Ftools/merge_requests/12']
+  ]);
+  assert.deepEqual(statuses[GH_REF], { status: 'open', additions: 12, deletions: 3, fetched_at: 42 });
+  assert.deepEqual(statuses[GL_REF], { provider: 'gitlab', status: 'merged', fetched_at: 42 });
+  assert.deepEqual(statuses[GL_SELF_REF], { provider: 'gitlab', status: 'draft', fetched_at: 42 });
+});
+
+test('MR 状态区分真实冲突、草稿与尚未检查，无法识别的状态不假定为开放', async () => {
+  const responses = [
+    { state: 'closed', draft: true, detailed_merge_status: 'conflict' },
+    { state: 'opened', draft: true, detailed_merge_status: 'conflict' },
+    { state: 'opened', detailed_merge_status: 'checking', has_conflicts: true },
+    { state: 'opened', has_conflicts: true },
+    { state: 'opened', work_in_progress: true },
+    { state: 'locked' }
+  ];
+  const refs = responses.map((_, index) => GL_REF.replace(/42$/, String(index + 1)));
+  const service = createArtifactStatusService({ runGlab: async args =>
+    JSON.stringify(responses[Number(args.at(-1).split('/').at(-1)) - 1]) });
+  const statuses = await service.fetchStatuses(refs);
+  assert.deepEqual(refs.slice(0, -1).map(ref => statuses[ref].status), ['closed', 'conflict', 'open', 'conflict', 'draft']);
+  assert.match(statuses[refs.at(-1)].error, /^glab_failed:/);
+});
+
+test('自建 GitLab 的可选部署前缀按完整路径段匹配，且不属于项目名', async () => {
+  const ref = GL_SELF_REF.replace('.org/', '.org/apps/gitlab/');
+  const otherRef = ref.replace('/apps/gitlab/', '/apps/gitlab-next/');
+  const calls = [], cache = new Map();
+  const before = createArtifactStatusService({ gitlabHosts: ['gitlab.example.org'], cache, now: () => 9,
+    runGlab: async () => '{"state":"closed"}' });
+  assert.equal((await before.fetchStatuses([ref]))[ref].status, 'closed');
+  const service = createArtifactStatusService({ gitlabHosts: ['gitlab.example.org/apps/gitlab/'], cache, now: () => 10,
+    runGlab: async args => { calls.push(args); return '{"state":"merged"}'; } });
+  const statuses = await service.fetchStatuses([ref, otherRef, GL_SELF_REF]);
+  assert.deepEqual(calls, [['api', '--hostname', 'gitlab.example.org', '--method', 'GET', 'projects/platform%2Fbuild%2Ftools/merge_requests/12']]);
+  assert.deepEqual(statuses[ref], { provider: 'gitlab', status: 'merged', fetched_at: 10 });
+  for (const unconfigured of [otherRef, GL_SELF_REF]) assert.match(statuses[unconfigured].error, /^pr_status_not_github:/);
+});
+
+test('无效自建 GitLab 配置不启动 CLI，在对应 MR 返回配置错误', async () => {
+  for (const gitlabHosts of [null, 'gitlab.example.org', ['user@gitlab.example.org'], ['https://gitlab.example.org'],
+    ['gitlab.example.org:8443'], ['gitlab.example.org/../gitlab'], ['gitlab.example.org/a', 'gitlab.example.org/b'], ['gitlab.com/a']]) {
+    const calls = [];
+    const service = createArtifactStatusService({ gitlabHosts, runGlab: async args => { calls.push(args); return '{}'; } });
+    const statuses = await service.fetchStatuses([GL_SELF_REF, 'https://example.org/team/repo/pull/1']);
+    assert.deepEqual(calls, []);
+    assert.match(statuses[GL_SELF_REF].error, /^mr_status_invalid_config:.*gitlabHosts/);
+    assert.match(statuses['https://example.org/team/repo/pull/1'].error, /^pr_status_not_github:/);
+  }
 });
 
 test('状态归并：merged、closed 压过冲突，冲突压过草稿，其余开放', async () => {
@@ -105,14 +173,18 @@ test('gh 失败返回逐条错误并清空缓存，随后的超时不再回退�
   assert.match(afterFail[GH_REF].error, /^pr_status_timeout/, '失败后缓存被清除，超时无旧数据可沿用');
 });
 
-test('非 GitHub 域名直接走出错路径，不起子进程', async () => {
+test('未配置的域名和不合法的 GitLab MR 链接不启动查询', async () => {
   const gh = switchableGh({ ok: resolveGh(() => OPEN_PR) });
-  const service = createArtifactStatusService({ runGh: gh.runGh, now: () => 0 });
-  const statuses = await service.fetchStatuses(['https://example.com/pull/1', 'https://gitlab.com/a/b/-/merge_requests/2', GH_REF, 'not-a-url']);
+  const unsupported = ['https://example.com/pull/1', GL_SELF_REF, 'https://gitlab.com.evil.example/team/backend/-/merge_requests/42',
+    'https://gitlab.com/team/backend/-/issues/42', 'https://gitlab.com/team/backend/-/merge_requests/0',
+    'https://name@gitlab.com/team/backend/-/merge_requests/42', 'not-a-url'];
+  const glabCalls = [];
+  const service = createArtifactStatusService({ runGh: gh.runGh, now: () => 0,
+    runGlab: async args => { glabCalls.push(args); return '{}' } });
+  const statuses = await service.fetchStatuses([...unsupported, GH_REF]);
   assert.equal(gh.calls.length, 1, '仅为 GitHub ref 起子进程');
-  assert.match(statuses['https://example.com/pull/1'].error, /^pr_status_not_github/);
-  assert.match(statuses['https://gitlab.com/a/b/-/merge_requests/2'].error, /^pr_status_not_github/);
-  assert.match(statuses['not-a-url'].error, /^pr_status_not_github/);
+  assert.deepEqual(glabCalls, []);
+  for (const ref of unsupported) assert.match(statuses[ref].error, /^pr_status_not_github/);
   assert.equal(statuses[GH_REF].status, 'open');
 });
 
@@ -270,6 +342,85 @@ async function connect(t, f, options, capabilities, name = 'plain-client') {
 }
 
 const appsCapability = () => ({ extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } });
+
+test('填错 gitlabHosts 时，MCP 会话工具、GitHub 和默认 gitlab.com 查询照常可用', async t => {
+  const f = fixture(t), ghCalls = [], glabCalls = [];
+  const configFile = join(dirname(f.indexDbPath), 'config.json');
+  await writeFile(configFile, JSON.stringify({ gitlabHosts: ['gitlab.example.org', 'https://gitlab.other.example'] }));
+  const config = { ...await loadConfig({ config: configFile }), ...f, now: () => 100,
+    runGh: async args => { ghCalls.push(args); return JSON.stringify(OPEN_PR); },
+    runGlab: async args => { glabCalls.push(args); return '{"state":"merged"}'; } };
+  const client = await connect(t, config, {}, appsCapability(), 'zcode');
+  const sessions = await client.callTool({ name: 'list_sessions', arguments: {} });
+  assert.equal(sessions.isError, undefined);
+  const artifacts = await client.callTool({ name: 'get_artifacts', arguments: {}, _meta: { session_id: 'sess_alpha' } });
+  assert.equal(artifacts.isError, undefined);
+  const result = await client.callTool({ name: 'get_pr_statuses', arguments: { refs: [GH_REF, GL_REF, GL_SELF_REF] } });
+  assert.equal(result.isError, undefined);
+  assert.deepEqual(ghCalls, [GH_ARGS]);
+  assert.deepEqual(glabCalls, [['api', '--hostname', 'gitlab.com', '--method', 'GET', 'projects/team%2Fbackend/merge_requests/42']]);
+  assert.equal(result.structuredContent.statuses[GH_REF].status, 'open');
+  assert.equal(result.structuredContent.statuses[GL_REF].status, 'merged');
+  assert.match(result.structuredContent.statuses[GL_SELF_REF].error, /^mr_status_invalid_config:/);
+});
+
+test('从外置配置查询自建 MR：快照跨实例，超时沿用，认证失败只清除该 MR', async t => {
+  const f = fixture(t), configFile = join(dirname(f.indexDbPath), 'config.json');
+  await writeFile(configFile, JSON.stringify({ gitlabHosts: ['gitlab.example.org'] }));
+  const glab = switchableGh({
+    ok: resolveGh(() => ({ state: 'merged', changes_count: '21', description: '不应保存在快照里的正文' })),
+    hang: hangGh(),
+    fail: failGh('模拟 CLI 调试内容：不应出现在错误回执')
+  });
+  let clock = 100;
+  const config = { ...await loadConfig({ config: configFile }), ...f, now: () => clock, timeoutMs: 25,
+    runGlab: glab.runGh, runGh: resolveGh(() => OPEN_PR) };
+  const meta = { _meta: { session_id: 'sess_alpha' } };
+  const read = async (client, args = {}) => (await client.callTool({ name: 'get_artifacts', arguments: args, ...meta })).structuredContent;
+  const refresh = async (client, refs) => (await client.callTool({ name: 'get_pr_statuses', arguments: { refs } })).structuredContent.statuses;
+  const first = await connect(t, config, {}, appsCapability(), 'zcode');
+  const registration = await first.callTool({ name: 'set_artifacts', arguments: { expected_revision: 0, upsert: [
+    { kind: 'pr', ref: GH_REF, label: '实现 PR', purpose: '跟进' },
+    { kind: 'pr', ref: GL_SELF_REF, label: '实现 MR', purpose: '跟进' }
+  ] }, ...meta });
+  assert.equal(registration.isError, undefined);
+  const snapshot = { provider: 'gitlab', status: 'merged', fetched_at: 100 };
+  assert.deepEqual((await refresh(first, [GH_REF, GL_SELF_REF]))[GL_SELF_REF], snapshot);
+  await first.close();
+
+  const reopened = await connect(t, config, {}, appsCapability(), 'zcode');
+  const list = await read(reopened);
+  assert.equal(list.items[0].github_status.status, 'open', 'GitHub 快照字段沿用原契约');
+  assert.equal(list.items[1].github_status, undefined, 'GitLab 状态不冒充 GitHub');
+  assert.deepEqual(list.items[1].gitlab_status, snapshot);
+  const detail = await read(reopened, { ref: GL_SELF_REF });
+  assert.deepEqual(detail.item.gitlab_status, snapshot);
+  assert.equal(detail.hyperlink, GL_SELF_REF);
+  assert.equal(glab.calls.length, 1, '列表和详情只读快照，不查询 GitLab');
+  assert.deepEqual((await refresh(reopened, [GL_SELF_REF]))[GL_SELF_REF], snapshot);
+  assert.equal(glab.calls.length, 1, '新实例复用新鲜快照');
+
+  const prefixed = await connect(t, { ...config, gitlabHosts: ['gitlab.example.org/platform'] }, {}, appsCapability(), 'zcode');
+  assert.equal((await read(prefixed)).items[1].gitlab_status, undefined, '改变部署前缀后不显示其它项目的快照');
+  const disabled = await connect(t, { ...config, gitlabHosts: [] }, {}, appsCapability(), 'zcode');
+  assert.equal((await read(disabled)).items[1].gitlab_status, undefined, '移除自建域名后不再展示旧快照');
+  assert.match((await refresh(disabled, [GL_SELF_REF]))[GL_SELF_REF].error, /gitlabHosts/);
+  assert.equal(glab.calls.length, 1);
+
+  clock = 200000;
+  glab.use('hang');
+  assert.deepEqual((await refresh(reopened, [GL_SELF_REF]))[GL_SELF_REF], { ...snapshot, stale: true, stale_reason: 'timeout' });
+  glab.use('fail');
+  const failure = (await refresh(reopened, [GL_SELF_REF]))[GL_SELF_REF];
+  assert.match(failure.error, /^glab_failed:/);
+  assert.doesNotMatch(failure.error, /调试内容/);
+  const cleared = await read(reopened);
+  assert.equal(cleared.items[1].gitlab_status, undefined);
+  assert.deepEqual(cleared.items[0].github_status, list.items[0].github_status);
+  assert.equal(cleared.revision, registration.structuredContent.revision);
+  glab.use('hang');
+  assert.match((await refresh(reopened, [GL_SELF_REF]))[GL_SELF_REF].error, /^mr_status_timeout:/);
+});
 
 test('工件最近状态跨服务实例保存在数据库，列表与详情先读旧快照且不触发网络', async t => {
   const f = fixture(t), calls = [];
