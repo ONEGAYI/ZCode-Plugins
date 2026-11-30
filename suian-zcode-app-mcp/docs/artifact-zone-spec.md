@@ -143,6 +143,8 @@ GitHub PR 和议题继续用本机 `gh pr view <url> --json state,isDraft,mergea
 
 GitLab MR 登记为 `kind: pr`。服务端只查询 `gitlab.com` 和外置配置 `gitlabHosts` 中显式列出的实例。自建实例可附部署子路径，匹配后从链接剥离该前缀，再解析项目路径（含多级组）和项目内编号。查询使用本机 `glab api --hostname <host> --method GET projects/<encoded-project>/merge_requests/<iid>` 读取[单个 MR](https://docs.gitlab.com/api/merge_requests/#retrieve-a-merge-request)，不根据当前目录、链接的查询参数或其它域名猜测实例。两种 CLI 使用各自本机的登录态；插件不提取或保存凭证。仅在工件查询的 `glab` 子进程中关闭彩色输出、遥测和自动更新检查。部署与登录见[配置说明](../skills/configuration/SKILL.md#查询-gitlab-mr)。
 
+GitLab MR 链接可省略网页端口，也可显式填写协议默认端口（HTTPS 443、HTTP 80）。链接使用非默认网页端口时仍可打开原地址，但返回 `mr_status_unsupported_port`，不启动 `glab`、不使用或生成状态快照。API 端口仍由 `glab` 配置决定。
+
 `get_pr_statuses` 默认禁用，UI 能力协商后仅以 `visibility=['app']` 启用。它只在面板的列表刷新、订阅信号、详情打开和刷新时调用，不轮询。GitHub PR 和 GitLab MR 共用 `refs`，`issue_refs` 仍只查询 GitHub 议题；单数组上限 200 条，面板超限分片并合并结果。`get_artifacts` 不触发 GitHub 或 GitLab 查询；会话详情仍会访问原 Host，可能恢复会话并同步索引。
 
 PR 和 MR 共用五种展示状态，优先级为已合并／已关闭 > 冲突 > 草稿 > 开放。GitHub 使用 `state/isDraft/mergeable`；GitLab 使用 `state/draft/detailed_merge_status`，仅确认为 `conflict` 才按冲突展示，缺少详细状态的旧版使用 `has_conflicts`。无法识别的 MR 状态按无状态处理。列表和详情标题显示图标，详情在长链接和时间之前显示「PR 状态」或「MR 状态」。只有 GitHub PR 显示增删行数（绿 +N、红 -M）；GitLab MR 不显示行数。没有可用状态时，使用绿色默认图标，不标为开放；PR/MR 中紫色表示已合并。

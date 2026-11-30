@@ -43,7 +43,10 @@ export function createGitLabMrResolver(gitlabHosts = []) {
     }
     if (!url.pathname.startsWith(basePath + '/')) return;
     const match = gitLabMrPath.exec(url.pathname.slice(basePath.length));
-    if (match) return { host, project: match[1], iid: match[2], cacheKey: JSON.stringify(['mr', ref, basePath]) };
+    if (!match) return;
+    // URL.port 将显式默认端口归一为空；非默认网页端口不能复用只按域名选择的 glab 实例。
+    if (url.port) return { error: 'mr_status_unsupported_port: GitLab MR 链接使用非默认网页端口，保留链接但不查询状态' };
+    return { host, project: match[1], iid: match[2], cacheKey: JSON.stringify(['mr', ref, basePath]) };
   };
 }
 

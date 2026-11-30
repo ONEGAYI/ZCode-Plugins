@@ -6,6 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { fixture } from './fixtures.mjs';
 import { createArtifactStatusService, mergePrStatus, mergeIssueState } from '../artifact-status.mjs';
+import { createArtifactStore } from '../artifacts.mjs';
 import { loadConfig } from '../config.mjs';
 
 const GH_REF = 'https://github.com/onegayi/zcode-plugins/pull/68';
@@ -342,6 +343,39 @@ async function connect(t, f, options, capabilities, name = 'plain-client') {
 }
 
 const appsCapability = () => ({ extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } });
+
+test('GitLab MR 的非默认网页端口保留链接，但不查询或使用快照', async t => {
+  const f = fixture(t), calls = [];
+  const allowed = [GL_SELF_REF, GL_SELF_REF.replace('.org/', '.org:443/'),
+    GL_SELF_REF.replace('https://gitlab.example.org/', 'http://gitlab.example.org:80/')];
+  const rejected = [GL_SELF_REF.replace('.org/', '.org:8443/'), GL_REF.replace('gitlab.com/', 'gitlab.com:8443/')];
+  const refs = [...allowed, ...rejected];
+  const client = await connect(t, { ...f, gitlabHosts: ['gitlab.example.org'], now: () => 100,
+    runGlab: async args => { calls.push(args); return '{"state":"merged"}'; }
+  }, {}, appsCapability(), 'zcode');
+  const meta = { _meta: { session_id: 'sess_alpha' } };
+  const saved = await client.callTool({ name: 'set_artifacts', arguments: { expected_revision: 0, upsert:
+    refs.map(ref => ({ kind: 'pr', ref, label: 'MR', purpose: '跟进状态' })) }, ...meta });
+  assert.equal(saved.isError, undefined);
+
+  // 模拟旧版本把另一端口的状态当成当前实例写入；修复后不再读取该快照。
+  const cache = createArtifactStore(f).statusCache;
+  cache.set(JSON.stringify(['mr', rejected[0], '']), { provider: 'gitlab', status: 'closed', fetched_at: 99 });
+  const refreshed = await client.callTool({ name: 'get_pr_statuses', arguments: { refs } });
+  const statuses = refreshed.structuredContent.statuses;
+  assert.deepEqual(calls, allowed.map(() =>
+    ['api', '--hostname', 'gitlab.example.org', '--method', 'GET', 'projects/platform%2Fbuild%2Ftools/merge_requests/12']));
+  for (const ref of allowed) assert.equal(statuses[ref].status, 'merged');
+  for (const ref of rejected) assert.match(statuses[ref].error, /^mr_status_unsupported_port:/);
+  assert.equal(cache.get(JSON.stringify(['mr', rejected[1], ''])), undefined, '不创建非默认端口的成功快照');
+
+  const list = await client.callTool({ name: 'get_artifacts', arguments: {}, ...meta });
+  assert.deepEqual(list.structuredContent.items.map(item => item.gitlab_status?.status),
+    ['merged', 'merged', 'merged', undefined, undefined]);
+  const detail = await client.callTool({ name: 'get_artifacts', arguments: { ref: rejected[0] }, ...meta });
+  assert.equal(detail.structuredContent.hyperlink, rejected[0]);
+  assert.equal(detail.structuredContent.item.gitlab_status, undefined);
+});
 
 test('填错 gitlabHosts 时，MCP 会话工具、GitHub 和默认 gitlab.com 查询照常可用', async t => {
   const f = fixture(t), ghCalls = [], glabCalls = [];

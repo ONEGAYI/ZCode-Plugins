@@ -48,6 +48,8 @@ glab auth login --hostname "{{gitlab_host}}"
 }
 ```
 
-域名精确匹配，不填协议、端口或凭证。若 GitLab 部署在 `https://gitlab.example.org/apps/gitlab`，把该项写成 `gitlab.example.org/apps/gitlab`，与 [`glab` 对该实例设置的 `subfolder`](https://docs.gitlab.com/cli/config/#synopsis) 一致。每个域名只填一个部署位置；API 端口等连接参数由 `glab` 管理。
+域名精确匹配，不填协议、端口或凭证。若 GitLab 部署在 `https://gitlab.example.org/apps/gitlab`，把该项写成 `gitlab.example.org/apps/gitlab`，与 [`glab` 对该实例设置的 `subfolder`](https://docs.gitlab.com/cli/config/#synopsis) 一致。每个域名只填一个部署位置。
+
+MR 链接的网页端口应省略或使用协议默认值（HTTPS 443、HTTP 80）。例如带 `:8443` 的 HTTPS 链接仍可打开，但面板不查询或显示状态。API 端口等连接参数仍由 `glab` 管理。
 
 修改后新开会话让 MCP 重新读取，再打开工件面板。配置格式有误时仅停用自建实例查询，GitHub、`gitlab.com` 和其他 MCP 工具照常使用。无法查询的 MR 仍可用链接打开。
