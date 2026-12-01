@@ -7,10 +7,20 @@ import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
 const SNAPSHOT_KIND = 'local-only-registry-snapshot';
+const INT64_MIN = -(2n ** 63n);
+const INT64_MAX = 2n ** 63n - 1n;
 const norm = (text) => String(text).toLowerCase();
 const valueKey = (value) => `${norm(value.key)}|${norm(value.name)}`;
 const entry = (value) => ({ type: value.type, data: value.data });
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+
+// REG_QWORD 只接受 Int64 范围内的规范十进制字符串：JSON 数字经 JSON.parse 读成 Number，
+// 2^53 以上的相邻值会无法区分，写回用的原值也会被舍入。
+const isQWordText = (data) => {
+  if (typeof data !== 'string' || !/^(0|-?[1-9]\d{0,18})$/.test(data)) return false;
+  const value = BigInt(data);
+  return value >= INT64_MIN && value <= INT64_MAX;
+};
 
 // 快照是磁盘外部输入；格式 1 必须显式声明 hive 与限定根。
 export function validateSnapshot(snapshot) {
@@ -20,6 +30,9 @@ export function validateSnapshot(snapshot) {
     || snapshot.values.some((value) => typeof value?.key !== 'string' || typeof value?.name !== 'string'
       || typeof value?.type !== 'string' || !('data' in value))) {
     throw new Error('快照格式不受支持：需要 registry-snapshot.ps1 -Out 产出的格式 1 快照');
+  }
+  if (snapshot.values.some((value) => value.type === 'QWord' && !isQWordText(value.data))) {
+    throw new Error('快照格式不受支持：QWord 必须是 Int64 范围内的十进制字符串，不接受 JSON 数字');
   }
   return snapshot;
 }

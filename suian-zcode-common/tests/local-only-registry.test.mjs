@@ -61,6 +61,24 @@ test('注册表差异：快照格式或限定根不一致时拒绝比较', () =>
   assert.throws(() => diffSnapshots(a, { ...snap([]), roots: [{ sub: ROOTS[0].sub, depth: 4 }, ROOTS[1]] }), /快照根不一致/);
 });
 
+test('注册表差异：REG_QWORD 以十进制字符串交接，相邻大整数与边界不丢精度，数字形式被拒绝', () => {
+  // PR234-004：JSON 数字经 JSON.parse 读成 Number，2^53 以上的相邻值无法区分，写回用的 before 也会被舍入。
+  const q = (data) => snap([v(K_MENU, 'Big', 'QWord', data)]);
+  const ab = diffSnapshots(q('9007199254740992'), q('9007199254740993'));
+  const bc = diffSnapshots(q('9007199254740993'), q('9007199254740994'));
+  assert.equal(ab.clean, false);
+  assert.equal(bc.clean, false);
+  assert.deepEqual(ab.changed.map(c => [c.before.data, c.after.data]), [['9007199254740992', '9007199254740993']]);
+  assert.deepEqual(bc.changed.map(c => [c.before.data, c.after.data]), [['9007199254740993', '9007199254740994']]);
+  for (const text of ['-9223372036854775808', '9223372036854775807', '-1', '0']) {
+    assert.equal(diffSnapshots(q(text), structuredClone(q(text))).clean, true, text);
+  }
+  assert.equal(diffSnapshots(q('-9223372036854775808'), q('-9223372036854775807')).clean, false);
+  for (const unsafe of [9007199254740993, '9223372036854775808', '-9223372036854775809', '1.0', '007', '']) {
+    assert.throws(() => diffSnapshots(q(unsafe), q('1')), /QWord/, String(unsafe));
+  }
+});
+
 test('注册表差异 CLI：零差异退出 0，有差异退出 1 并可写出差异文件', { skip: process.platform !== 'win32' }, () => {
   const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'local-only', 'registry-diff.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'lo-registry-diff-'));
@@ -85,22 +103,24 @@ test('注册表差异 CLI：零差异退出 0，有差异退出 1 并可写出�
   }
 });
 
-// 在 HKCU\Software 下的随机临时子键里做真实往返；测试结束删除该子键，不触碰其它注册项。
+// 真实注册表工具：全部操作只在 HKCU\Software 下的随机临时子键里进行，用例结束即删除该子键。
+const SCRIPT = join(dirname(fileURLToPath(import.meta.url)), '..', 'local-only', 'registry-snapshot.ps1');
+const newSub = () => `Software\\suian-zcode-registry-test-${process.pid}-${Date.now().toString(36)}`;
+const runPs = (command) => {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  return r.stdout.trim();
+};
+const runScript = (args) => {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, ...args], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr || r.stdout);
+  return JSON.parse(r.stdout);
+};
+
 test('Windows 注册表往返：全量快照、差异、写回前核对当前值，新增与删除只报告', { skip: process.platform !== 'win32' }, () => {
-  const script = join(dirname(fileURLToPath(import.meta.url)), '..', 'local-only', 'registry-snapshot.ps1');
-  const sub = `Software\\suian-zcode-registry-test-${process.pid}-${Date.now().toString(36)}`;
+  const sub = newSub();
   const key = `HKCU:\\${sub}\\Menu\\command`;
   const dir = mkdtempSync(join(tmpdir(), 'lo-registry-'));
-  const runPs = (command) => {
-    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8' });
-    assert.equal(r.status, 0, r.stderr || r.stdout);
-    return r.stdout.trim();
-  };
-  const runScript = (args) => {
-    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { encoding: 'utf8' });
-    assert.equal(r.status, 0, r.stderr || r.stdout);
-    return JSON.parse(r.stdout);
-  };
   try {
     runPs([
       `New-Item -Path '${key}' -Force | Out-Null`,
@@ -181,6 +201,45 @@ test('Windows 注册表往返：全量快照、差异、写回前核对当前值
     assert.equal(runPs(`(Get-Item -Path '${key}').GetValue('')`), '"C:\\App\\ZCode.exe" --open-workspace "%1"');
     assert.equal(runPs(`(Get-ItemProperty -Path '${key}').Icon`), 'C:\\App\\ZCode.exe');
     assert.equal(runPs(`(Get-Item -Path '${other}').GetValue('')`), '"C:\\Other\\app.exe" --updated "%1"');
+  } finally {
+    runPs(`Remove-Item -Path 'HKCU:\\${sub}' -Recurse -Force -ErrorAction SilentlyContinue`);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// PR234-004：真实注册表里超过 2^53 的 QWORD 相邻值，快照记录为字符串、差异可区分、写回后读回原值。
+test('Windows 注册表往返：REG_QWORD 相邻大整数与 Int64 下界无损往返', { skip: process.platform !== 'win32' }, () => {
+  const sub = newSub();
+  const key = `HKCU:\\${sub}\\Num`;
+  const dir = mkdtempSync(join(tmpdir(), 'lo-registry-'));
+  try {
+    runPs([
+      `New-Item -Path '${key}' -Force | Out-Null`,
+      `New-ItemProperty -Path '${key}' -Name 'Big' -PropertyType QWord -Value ([long]9007199254740993) -Force | Out-Null`,
+      `New-ItemProperty -Path '${key}' -Name 'Low' -PropertyType QWord -Value ([Int64]::MinValue) -Force | Out-Null`,
+    ].join('; '));
+    const a = join(dir, 'a.json');
+    const b = join(dir, 'b.json');
+    const c = join(dir, 'c.json');
+    runScript(['-Out', a, '-Root', sub]);
+    const snapA = readJson(a);
+    assert.deepEqual(snapA.values.map(x => [x.name, x.type, x.data]).sort(), [['Big', 'QWord', '9007199254740993'], ['Low', 'QWord', '-9223372036854775808']]);
+    runPs(`Set-ItemProperty -Path '${key}' -Name 'Big' -Value ([long]9007199254740992)`);
+    runScript(['-Out', b, '-Root', sub]);
+    const diff = diffSnapshots(snapA, readJson(b));
+    assert.deepEqual(diff.changed.map(x => [x.name, x.before.data, x.after.data]), [['Big', '9007199254740993', '9007199254740992']]);
+    const diffPath = join(dir, 'diff.json');
+    const allowPath = join(dir, 'allow.json');
+    writeJson(diffPath, { formatVersion: 1, kind: 'local-only-registry-diff', roots: snapA.roots, changed: diff.changed, added: diff.added, removed: diff.removed });
+    writeJson(allowPath, { formatVersion: 1, kind: 'local-only-registry-allowlist', entries: [{ key: `HKEY_CURRENT_USER\\${sub}\\Num`, name: 'Big' }, { key: `HKEY_CURRENT_USER\\${sub}\\Num`, name: 'Low' }] });
+    assert.deepEqual(runScript(['-Apply', diffPath, '-Allow', allowPath]).applied.map(x => x.name), ['Big']);
+    // 读回走与工具相同的 .NET 路径：PowerShell 的注册表 provider 把最高位置位的 QWORD 返回成 UInt64（9223372036854775808），
+    // .NET GetValue 返回 Int64（-9223372036854775808）；快照按有符号 Int64 记录。
+    const readQword = (name) => runPs(`([long](Get-Item -Path '${key}').GetValue('${name}')).ToString([System.Globalization.CultureInfo]::InvariantCulture)`);
+    assert.equal(readQword('Big'), '9007199254740993');
+    assert.equal(readQword('Low'), '-9223372036854775808');
+    runScript(['-Out', c, '-Root', sub]);
+    assert.equal(diffSnapshots(snapA, readJson(c)).clean, true);
   } finally {
     runPs(`Remove-Item -Path 'HKCU:\\${sub}' -Recurse -Force -ErrorAction SilentlyContinue`);
     rmSync(dir, { recursive: true, force: true });

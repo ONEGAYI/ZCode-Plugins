@@ -42,11 +42,14 @@ function Resolve-Roots([string[]]$specs) {
 }
 
 # 原始数据：不展开环境变量；二进制与多字符串转成 JSON 数组，其余保持字符串或数字。
+# REG_QWORD 记为有符号 Int64 的十进制字符串：JSON 数字经 JSON.parse 读成 Number 后，2^53 以上的相邻值无法区分。
+# 注意 PowerShell 的注册表 provider 把最高位置位的 QWORD 返回成 UInt64，本脚本统一走 .NET GetValue。
 function Read-Value($key, [string]$name) {
   $kind = $key.GetValueKind($name)
   $raw = $key.GetValue($name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
   $data = $raw
-  if ($raw -is [System.Array]) {
+  if ($kind -eq [Microsoft.Win32.RegistryValueKind]::QWord) { $data = ([long]$raw).ToString([System.Globalization.CultureInfo]::InvariantCulture) }
+  elseif ($raw -is [System.Array]) {
     $items = New-Object System.Collections.Generic.List[object]
     foreach ($item in $raw) { if ($item -is [byte]) { $items.Add([int]$item) } else { $items.Add([string]$item) } }
     $data = $items.ToArray()
@@ -73,7 +76,7 @@ function Convert-ToRegistryData($kind, $data) {
     'Binary' { return , ([byte[]]@($data)) }
     'MultiString' { return , ([string[]]@($data)) }
     'DWord' { return [int]$data }
-    'QWord' { return [long]$data }
+    'QWord' { return [long]::Parse([string]$data, [System.Globalization.CultureInfo]::InvariantCulture) }
     default { return [string]$data }
   }
 }
