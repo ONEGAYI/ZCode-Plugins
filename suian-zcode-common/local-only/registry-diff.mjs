@@ -1,0 +1,80 @@
+// 注册表快照差异（K33）：按键和值名比较两次全量快照的存在性、类型与原始数据，
+// 区分改动、新增、删除。本模块只比较与报告，不读写注册表；写回由 registry-snapshot.ps1 -Apply
+// 执行，且写回前核对当前值仍等于事后快照记录。按内容筛选只能用于定位关注项，不能作为恢复判据：
+// 图标值在两个 .ico 之间变化时两次都不匹配，从 exe 改成 .ico 时又与删除无法区分。
+import { readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
+
+const SNAPSHOT_KIND = 'local-only-registry-snapshot';
+const norm = (text) => String(text).toLowerCase();
+const valueKey = (value) => `${norm(value.key)}|${norm(value.name)}`;
+const entry = (value) => ({ type: value.type, data: value.data });
+const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+
+// 快照是磁盘外部输入；格式 1 必须显式声明 hive 与限定根。
+export function validateSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object' || snapshot.formatVersion !== 1 || snapshot.kind !== SNAPSHOT_KIND
+    || snapshot.hive !== 'HKCU' || !Array.isArray(snapshot.roots) || !Array.isArray(snapshot.values)
+    || snapshot.roots.some((root) => typeof root?.sub !== 'string' || !Number.isInteger(root.depth))
+    || snapshot.values.some((value) => typeof value?.key !== 'string' || typeof value?.name !== 'string'
+      || typeof value?.type !== 'string' || !('data' in value))) {
+    throw new Error('快照格式不受支持：需要 registry-snapshot.ps1 -Out 产出的格式 1 快照');
+  }
+  return snapshot;
+}
+
+// 限定根（子树与深度）不同的两次快照不可比：差异可能只是范围不同。
+export function diffSnapshots(before, after) {
+  validateSnapshot(before);
+  validateSnapshot(after);
+  const rootsOf = (snapshot) => JSON.stringify(snapshot.roots.map((root) => [norm(root.sub), root.depth]));
+  if (rootsOf(before) !== rootsOf(after)) throw new Error('快照根不一致：两次快照的限定子树或深度不同，拒绝比较');
+  const beforeIndex = new Map(before.values.map((value) => [valueKey(value), value]));
+  const afterIndex = new Map(after.values.map((value) => [valueKey(value), value]));
+  const changed = [];
+  const added = [];
+  const removed = [];
+  for (const [key, b] of beforeIndex) {
+    const a = afterIndex.get(key);
+    if (!a) { removed.push({ key: b.key, name: b.name, before: entry(b) }); continue; }
+    if (b.type !== a.type || !same(b.data, a.data)) {
+      changed.push({ key: b.key, name: b.name, before: entry(b), after: entry(a) });
+    }
+  }
+  for (const [key, a] of afterIndex) if (!beforeIndex.has(key)) added.push({ key: a.key, name: a.name, after: entry(a) });
+  const byKey = (x, y) => (valueKey(x) < valueKey(y) ? -1 : valueKey(x) > valueKey(y) ? 1 : 0);
+  const summary = { changed: changed.length, added: added.length, removed: removed.length };
+  return {
+    formatVersion: 1,
+    kind: 'local-only-registry-diff',
+    roots: before.roots,
+    changed: changed.sort(byKey),
+    added: added.sort(byKey),
+    removed: removed.sort(byKey),
+    summary,
+    clean: summary.changed + summary.added + summary.removed === 0,
+  };
+}
+
+const readJson = async (path) => JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
+
+// 退出码：0 无差异；1 有差异（供脚本判断，不是错误）；2 用法或输入错误。
+export async function main(argv) {
+  const [beforePath, afterPath, ...rest] = argv;
+  const outPath = rest.length === 2 && rest[0] === '--out' ? rest[1] : undefined;
+  if (!beforePath || !afterPath || (rest.length > 0 && !outPath)) {
+    console.error('用法：node local-only/registry-diff.mjs <before.json> <after.json> [--out <diff.json>]');
+    return 2;
+  }
+  let diff;
+  try { diff = diffSnapshots(await readJson(beforePath), await readJson(afterPath)); }
+  catch (error) { console.error(error.message); return 2; }
+  if (outPath) await writeFile(outPath, `${JSON.stringify(diff, null, 2)}\n`);
+  console.log(JSON.stringify({ clean: diff.clean, summary: diff.summary, ...(outPath ? { out: resolve(outPath) } : {}) }));
+  return diff.clean ? 0 : 1;
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  process.exit(await main(process.argv.slice(2)));
+}

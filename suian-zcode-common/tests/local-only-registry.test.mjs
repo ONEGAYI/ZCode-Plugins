@@ -1,0 +1,160 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { diffSnapshots } from '../local-only/registry-diff.mjs';
+
+// K33：注册表快照按限定子树全量导出，比较存在性、类型与原始数据；内容筛选只用于定位，不用于验收。
+const ROOTS = [{ sub: 'Software\\Classes\\zcode', depth: 6 }, { sub: 'Software\\Classes\\Directory\\shell', depth: 5 }];
+const snap = (values) => ({ formatVersion: 1, kind: 'local-only-registry-snapshot', hive: 'HKCU', takenAt: '2026-12-01T00:00:00.000Z', roots: ROOTS, values });
+const v = (key, name, type, data) => ({ key, name, type, data });
+const K_MENU = 'HKEY_CURRENT_USER\\Software\\Classes\\Directory\\shell\\ZCode.OpenInZCode';
+const K_CMD = 'HKEY_CURRENT_USER\\Software\\Classes\\zcode\\shell\\open\\command';
+
+test('注册表差异：两次快照一致即无差异', () => {
+  const a = snap([v(K_MENU, 'Icon', 'String', 'D:\\App\\ZCode.exe'), v(K_CMD, '', 'String', '"D:\\App\\ZCode.exe" -- "%1"')]);
+  const d = diffSnapshots(a, structuredClone(a));
+  assert.equal(d.clean, true);
+  assert.deepEqual(d.summary, { changed: 0, added: 0, removed: 0 });
+});
+
+test('注册表差异：内容筛选会漏掉的两类变化都能检出并归类', () => {
+  // 图标值在两个不含 ZCode.exe 的 .ico 路径之间变化：按内容筛选的快照两次都不收录。
+  const icoA = snap([v(K_MENU, 'Icon', 'String', 'C:\\Icons\\a.ico')]);
+  const icoB = snap([v(K_MENU, 'Icon', 'String', 'C:\\Icons\\b.ico')]);
+  const between = diffSnapshots(icoA, icoB);
+  assert.equal(between.clean, false);
+  assert.deepEqual(between.changed.map(c => [c.key, c.name, c.before.data, c.after.data]),
+    [[K_MENU, 'Icon', 'C:\\Icons\\a.ico', 'C:\\Icons\\b.ico']]);
+  // 图标值从 exe 路径改成独立 .ico：是改动，不是删除。
+  const exe = snap([v(K_MENU, 'Icon', 'String', 'D:\\App\\ZCode.exe')]);
+  const replaced = diffSnapshots(exe, icoA);
+  assert.equal(replaced.changed.length, 1);
+  assert.equal(replaced.added.length, 0);
+  assert.equal(replaced.removed.length, 0);
+  // 真正删除该值才归入删除。
+  const deleted = diffSnapshots(exe, snap([]));
+  assert.deepEqual(deleted.removed.map(x => [x.key, x.name]), [[K_MENU, 'Icon']]);
+  assert.equal(deleted.changed.length, 0);
+});
+
+test('注册表差异：新增、删除与类型变化分别归类，键与值名不区分大小写', () => {
+  const before = snap([v(K_CMD, '', 'String', '"D:\\App\\ZCode.exe" -- "%1"'), v(K_MENU, 'Icon', 'String', 'D:\\App\\ZCode.exe'),
+    v(K_MENU, 'MUIVerb', 'String', '在 ZCode 中打开')]);
+  const after = snap([v(K_CMD.toLowerCase(), '', 'String', '"D:\\App\\ZCode.exe" -- "%1"'), v(K_MENU, 'icon', 'ExpandString', 'D:\\App\\ZCode.exe'),
+    v(K_MENU, 'Extended', 'String', '')]);
+  const d = diffSnapshots(before, after);
+  assert.deepEqual(d.added.map(x => [x.key, x.name]), [[K_MENU, 'Extended']]);
+  assert.deepEqual(d.removed.map(x => [x.key, x.name]), [[K_MENU, 'MUIVerb']]);
+  assert.deepEqual(d.changed.map(c => [c.key, c.name, c.before.type, c.after.type]), [[K_MENU, 'Icon', 'String', 'ExpandString']]);
+  assert.equal(d.clean, false);
+  assert.deepEqual(d.summary, { changed: 1, added: 1, removed: 1 });
+});
+
+test('注册表差异：快照格式或限定根不一致时拒绝比较', () => {
+  const a = snap([]);
+  assert.throws(() => diffSnapshots({ values: [] }, a), /快照格式/);
+  assert.throws(() => diffSnapshots(a, { ...snap([]), roots: [{ sub: 'Software\\Classes\\Drive\\shell', depth: 5 }] }), /快照根不一致/);
+  assert.throws(() => diffSnapshots(a, { ...snap([]), roots: [{ sub: ROOTS[0].sub, depth: 4 }, ROOTS[1]] }), /快照根不一致/);
+});
+
+test('注册表差异 CLI：零差异退出 0，有差异退出 1 并可写出差异文件', { skip: process.platform !== 'win32' }, () => {
+  const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'local-only', 'registry-diff.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'lo-registry-diff-'));
+  try {
+    const before = join(dir, 'a.json');
+    const after = join(dir, 'b.json');
+    const out = join(dir, 'diff.json');
+    writeJson(before, snap([v(K_MENU, 'Icon', 'String', 'a.ico')]));
+    writeJson(after, snap([v(K_MENU, 'Icon', 'String', 'b.ico')]));
+    const clean = spawnSync(process.execPath, [cli, before, before], { encoding: 'utf8' });
+    assert.equal(clean.status, 0, clean.stderr);
+    assert.equal(JSON.parse(clean.stdout).clean, true);
+    const dirty = spawnSync(process.execPath, [cli, before, after, '--out', out], { encoding: 'utf8' });
+    assert.equal(dirty.status, 1, dirty.stderr);
+    const written = JSON.parse(readFileSync(out, 'utf8'));
+    assert.equal(written.kind, 'local-only-registry-diff');
+    assert.equal(written.changed.length, 1);
+    const usage = spawnSync(process.execPath, [cli, before], { encoding: 'utf8' });
+    assert.equal(usage.status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// 在 HKCU\Software 下的随机临时子键里做真实往返；测试结束删除该子键，不触碰其它注册项。
+test('Windows 注册表往返：全量快照、差异、写回前核对当前值，新增与删除只报告', { skip: process.platform !== 'win32' }, () => {
+  const script = join(dirname(fileURLToPath(import.meta.url)), '..', 'local-only', 'registry-snapshot.ps1');
+  const sub = `Software\\suian-zcode-registry-test-${process.pid}-${Date.now().toString(36)}`;
+  const key = `HKCU:\\${sub}\\Menu\\command`;
+  const dir = mkdtempSync(join(tmpdir(), 'lo-registry-'));
+  const runPs = (command) => {
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+    return r.stdout.trim();
+  };
+  const runScript = (args) => {
+    const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+    return JSON.parse(r.stdout);
+  };
+  try {
+    runPs([
+      `New-Item -Path '${key}' -Force | Out-Null`,
+      `Set-Item -Path '${key}' -Value '"C:\\App\\ZCode.exe" --open-workspace "%1"'`,
+      `New-ItemProperty -Path '${key}' -Name 'Icon' -PropertyType String -Value 'C:\\App\\ZCode.exe' -Force | Out-Null`,
+      `New-ItemProperty -Path '${key}' -Name 'Dropped' -PropertyType DWord -Value 7 -Force | Out-Null`,
+    ].join('; '));
+    const a = join(dir, 'a.json');
+    const b = join(dir, 'b.json');
+    const c = join(dir, 'c.json');
+    const diffPath = join(dir, 'diff.json');
+    const first = runScript(['-Out', a, '-Root', sub]);
+    assert.equal(first.values, 3);
+    // -Needle 只在摘要里计数，用于定位关注项；快照内容不变。回归：循环变量与带类型约束的参数同名时，
+    // 循环变量被转回单元素数组，统计字典的键随之变成数组而无法序列化。
+    const located = runScript(['-Out', join(dir, 'n.json'), '-Root', sub, '-Needle', 'App\\ZCode.exe']);
+    assert.equal(located.values, 3);
+    assert.deepEqual(located.needles, { 'App\\ZCode.exe': 2 });
+    assert.equal(diffSnapshots(readJson(a), readJson(join(dir, 'n.json'))).clean, true);
+    // 模拟副本改写：默认值与图标改向 lab 路径，新增一个值，删除一个值。
+    runPs([
+      `Set-Item -Path '${key}' -Value '"C:\\Lab\\app\\ZCode.exe" --open-workspace "%1"'`,
+      `Set-ItemProperty -Path '${key}' -Name 'Icon' -Value 'C:\\Icons\\lab.ico'`,
+      `New-ItemProperty -Path '${key}' -Name 'Added' -PropertyType String -Value 'x' -Force | Out-Null`,
+      `Remove-ItemProperty -Path '${key}' -Name 'Dropped'`,
+    ].join('; '));
+    assert.equal(runScript(['-Out', b, '-Root', sub]).values, 3);
+    const diff = diffSnapshots(readJson(a), readJson(b));
+    assert.deepEqual(diff.summary, { changed: 2, added: 1, removed: 1 });
+    writeJson(diffPath, { formatVersion: 1, kind: 'local-only-registry-diff', roots: readJson(a).roots, changed: diff.changed, added: diff.added, removed: diff.removed });
+    // 写回前当前值又被其它进程改动：跳过，不覆盖。
+    runPs(`Set-Item -Path '${key}' -Value '"C:\\Other\\ZCode.exe" -- "%1"'`);
+    const guarded = runScript(['-Apply', diffPath]);
+    assert.deepEqual(guarded.applied.map(x => x.name), ['Icon']);
+    assert.deepEqual(guarded.skipped.map(x => x.name), ['']);
+    assert.equal(runPs(`(Get-Item -Path '${key}').GetValue('')`), '"C:\\Other\\ZCode.exe" -- "%1"');
+    // 当前值回到事后快照记录后才写回；新增与删除的值只报告，不自动处理。
+    runPs(`Set-Item -Path '${key}' -Value '"C:\\Lab\\app\\ZCode.exe" --open-workspace "%1"'`);
+    const applied = runScript(['-Apply', diffPath]);
+    assert.deepEqual(applied.applied.map(x => x.name), ['']);
+    assert.equal(applied.reported.added, 1);
+    assert.equal(applied.reported.removed, 1);
+    runScript(['-Out', c, '-Root', sub]);
+    const after = diffSnapshots(readJson(a), readJson(c));
+    assert.equal(after.changed.length, 0);
+    assert.deepEqual(after.added.map(x => x.name), ['Added']);
+    assert.deepEqual(after.removed.map(x => x.name), ['Dropped']);
+    assert.equal(runPs(`(Get-Item -Path '${key}').GetValue('')`), '"C:\\App\\ZCode.exe" --open-workspace "%1"');
+    assert.equal(runPs(`(Get-ItemProperty -Path '${key}').Icon`), 'C:\\App\\ZCode.exe');
+  } finally {
+    runPs(`Remove-Item -Path 'HKCU:\\${sub}' -Recurse -Force -ErrorAction SilentlyContinue`);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function writeJson(path, value) { writeFileSync(path, JSON.stringify(value)); }
+function readJson(path) { return JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')); }

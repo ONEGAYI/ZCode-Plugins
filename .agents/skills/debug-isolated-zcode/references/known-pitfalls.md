@@ -239,10 +239,10 @@
 - **4.1.2 补充**：Windows `4.1.2.11125` 行为相同。按 PID 归属后，外部连接全部来自 Chromium 网络服务子进程（`--type=utility`，`--utility-sub-type=network.mojom.NetworkService`），本地地址是 TUN 网卡的 `198.18.0.1`；主进程只有到 lab 网关的回环连接。判读时先按进程类型分开，再下结论。
 - **来源**：[Windows 4.0.0 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/19-windows-4.0.0-candidate.md#隔离原生验收)；[Windows 4.1.2 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/20-windows-4.1.2-candidate.md#隔离原生验收)。
 
-## K33 注册表快照：全树递归搜索不可用，限定子树做前后差
+## K33 注册表快照：全树递归搜索不可用；限定子树全量做前后差，内容筛选不能当恢复判据
 
 - **症状**：同用户验收前后要核对并恢复副本改写的 `zcode:` 协议与右键菜单，但 `reg query HKCU\Software /s /f ZCode.exe /d` 跑了五分钟仍未返回；在 Git Bash 里直接调用 `reg.exe` 还会报 `Invalid syntax`。
-- **根因**：`reg.exe /s /f` 对整棵 `HKCU\Software` 逐键扫描，耗时不可接受；Git Bash（MSYS）把 `/s`、`/f`、`/d` 当作路径转换，传给 `reg.exe` 的参数已不是原样。
-- **解法**：把操作写成 PowerShell 脚本文件，用 .NET `Registry` API 只遍历已知会涉及的子树并限制深度：`Classes\zcode`、各 `shell` 位置（`Directory`、`Directory\Background`、`Drive`、`*`、`Directory\LibraryFolder\Background`）、`Applications`、`CLSID`、`RegisteredApplications`、`Clients`、`App Paths`、`Uninstall`；收集数据含 `ZCode.exe` 的值（键、值名、类型、数据），约 100 毫秒完成。事前事后各跑一次做差，恢复时只把数据被改动的值写回事前内容，新增或消失的值只报告；写回后再快照一次，要求差异为零。Windows `4.1.2.11125` 实测：副本改写的恰是协议命令 1 个、右键菜单命令 2 个与图标 2 个，无新增值。PowerShell 5.1 下 `@($genericList)` 会抛 `Argument types do not match`，改用 `.ToArray()`。
-- **边界**：只覆盖列出的子树。快照里可能含有指向早已不存在的旧 lab 副本的 CLSID 值（此前验证的残留），不属于当轮改写，不要顺手修改。
+- **根因**：`reg.exe /s /f` 对整棵 `HKCU\Software` 逐键扫描，耗时不可接受；Git Bash（MSYS）把 `/s`、`/f`、`/d` 当作路径转换，传给 `reg.exe` 的参数已不是原样。判据本身也有漏洞：先按值内容筛选（只收数据含 `ZCode.exe` 的值）再做前后差，只能证明匹配项一致。图标值从 `.ico` 改到另一个 `.ico` 时两次都不进快照；从 exe 改成 `.ico` 时，快照与真正删除该值无法区分。
+- **解法**：用 `local-only/registry-snapshot.ps1 -Out` 在预先限定的子树内**全量**导出键、值名（含默认值）、类型与原始数据，不按内容筛选；字符串匹配只走 `-Needle` 在摘要里计数，用于定位关注项。用 `local-only/registry-diff.mjs` 按键和值名比较存在性、类型与原始数据，区分改动、新增、删除；限定根或深度不同的两次快照拒绝比较。写回用 `-Apply <diff.json>`，只处理改动项，写回前核对当前值仍等于事后快照记录，否则跳过并报告；新增与删除的值只报告，不自动删除或重建。写回后再全量快照一次并比较，只有全量零差异才能写"已恢复"；拿不到全量快照时，结论只能写"已知匹配项一致"。Windows `4.1.2.11125` 首轮用的是筛选快照：副本改写的恰是协议命令 1 个、右键菜单命令 2 个与图标 2 个，恢复后筛选快照零差异；事后用全量快照按本轮副本目录片段搜索为 0，因无事前全量基线，不据此宣称完全恢复。契约测试 `tests/local-only-registry.test.mjs` 用合成快照覆盖上述情形，并在 `HKCU\Software` 的随机临时子键做真实往返。PowerShell 5.1 下 `@($genericList)` 会抛 `Argument types do not match`，改用 `.ToArray()`；循环变量不要与带 `[string[]]` 约束的参数同名（变量名不区分大小写），否则循环变量被转回单元素数组，拿它当字典键会无法序列化。
+- **边界**：只覆盖脚本列出的子树。快照里可能含有指向早已不存在的旧 lab 副本的 CLSID 值（此前验证的残留），不属于当轮改写，不要顺手修改。
 - **来源**：[Windows 4.1.2 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/20-windows-4.1.2-candidate.md#隔离原生验收)；注册表隔离边界见 [启动器诊断 §5](../../../../suian-zcode-app-mcp/docs/local-only/08-launcher-diagnostics.md#5-windows-注册表隔离边界)。
