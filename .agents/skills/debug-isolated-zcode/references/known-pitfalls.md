@@ -236,4 +236,13 @@
 - **症状**：以 `lab.mjs launch --proxy-dead-port` 启动 Windows `4.0.0.10870`，仍看到更新检查成功和外部 443 连接。
 - **证据**：宿主日志记录 `auto-updater proxy mode=direct`，并读到远端版本。外部连接与更新检查时间线吻合，未经逐包确认；远控 TCP 和网关健康数据显示，远控仍只使用回环，网关未连接上游。
 - **解法**：分别记录远控与应用更新的网络证据。用回环连接和网关 `upstream_connected` 核对本地链路；若要验证完全离线，需要在隔离环境单独限制外网并核对更新请求确实失败。
-- **来源**：[Windows 4.0.0 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/19-windows-4.0.0-candidate.md#隔离原生验收)。
+- **4.1.2 补充**：Windows `4.1.2.11125` 行为相同。按 PID 归属后，外部连接全部来自 Chromium 网络服务子进程（`--type=utility`，`--utility-sub-type=network.mojom.NetworkService`），本地地址是 TUN 网卡的 `198.18.0.1`；主进程只有到 lab 网关的回环连接。判读时先按进程类型分开，再下结论。
+- **来源**：[Windows 4.0.0 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/19-windows-4.0.0-candidate.md#隔离原生验收)；[Windows 4.1.2 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/20-windows-4.1.2-candidate.md#隔离原生验收)。
+
+## K33 注册表快照：全树递归搜索不可用，限定子树做前后差
+
+- **症状**：同用户验收前后要核对并恢复副本改写的 `zcode:` 协议与右键菜单，但 `reg query HKCU\Software /s /f ZCode.exe /d` 跑了五分钟仍未返回；在 Git Bash 里直接调用 `reg.exe` 还会报 `Invalid syntax`。
+- **根因**：`reg.exe /s /f` 对整棵 `HKCU\Software` 逐键扫描，耗时不可接受；Git Bash（MSYS）把 `/s`、`/f`、`/d` 当作路径转换，传给 `reg.exe` 的参数已不是原样。
+- **解法**：把操作写成 PowerShell 脚本文件，用 .NET `Registry` API 只遍历已知会涉及的子树并限制深度：`Classes\zcode`、各 `shell` 位置（`Directory`、`Directory\Background`、`Drive`、`*`、`Directory\LibraryFolder\Background`）、`Applications`、`CLSID`、`RegisteredApplications`、`Clients`、`App Paths`、`Uninstall`；收集数据含 `ZCode.exe` 的值（键、值名、类型、数据），约 100 毫秒完成。事前事后各跑一次做差，恢复时只把数据被改动的值写回事前内容，新增或消失的值只报告；写回后再快照一次，要求差异为零。Windows `4.1.2.11125` 实测：副本改写的恰是协议命令 1 个、右键菜单命令 2 个与图标 2 个，无新增值。PowerShell 5.1 下 `@($genericList)` 会抛 `Argument types do not match`，改用 `.ToArray()`。
+- **边界**：只覆盖列出的子树。快照里可能含有指向早已不存在的旧 lab 副本的 CLSID 值（此前验证的残留），不属于当轮改写，不要顺手修改。
+- **来源**：[Windows 4.1.2 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/20-windows-4.1.2-candidate.md#隔离原生验收)；注册表隔离边界见 [启动器诊断 §5](../../../../suian-zcode-app-mcp/docs/local-only/08-launcher-diagnostics.md#5-windows-注册表隔离边界)。
