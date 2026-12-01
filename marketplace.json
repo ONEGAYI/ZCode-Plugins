@@ -4,12 +4,12 @@
     {
       "name": "suian-zcode-common",
       "icon": "https://raw.githubusercontent.com/ONEGAYI/ZCode-Plugins/master/assets/icons/suian-zcode-common.png",
-      "version": "0.11.0",
+      "version": "0.11.1",
       "source": {
         "source": "url",
         "type": "zip",
-        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.11.25/suian-zcode-common-0.11.0.zip",
-        "sha256": "b56b04fe4e2ad5527afd337b06ee3d6f787f9e71378dfeb4c7426c61eb1beab4",
+        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.12.01/suian-zcode-common-0.11.1.zip",
+        "sha256": "bae646dfdf88b647a2e38e515f15fbb67d76f081524f376ab4bb9b8ecfe41af6",
         "stripRoot": false
       },
       "description": "ZCode 插件共用的网关、监听、官方 V4 协议、通知、初始化与依赖完整性检查能力"
@@ -33,12 +33,12 @@
     {
       "name": "suian-zcode-app-mcp",
       "icon": "https://raw.githubusercontent.com/ONEGAYI/ZCode-Plugins/master/assets/icons/suian-zcode-app-mcp.png",
-      "version": "0.11.9",
+      "version": "0.12.0",
       "source": {
         "source": "url",
         "type": "zip",
-        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.11.26/suian-zcode-app-mcp-0.11.9.zip",
-        "sha256": "0ce868357f430e9e67a83aebf0b5469d59d8f42c613118e398102d3f8b4ccfb3",
+        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.12.01/suian-zcode-app-mcp-0.12.0.zip",
+        "sha256": "a81460c236e8b58b69960e4fc2f112cf8fada07a564ce7e537a5c65652144f97",
         "stripRoot": false
       },
       "description": "会话检索、历史读取、原 Host 操作与 GLM 额度 MCP",

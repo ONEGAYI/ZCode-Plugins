@@ -1,5 +1,27 @@
 # 更新日志
 
+## [0.11.1] - 2026-12-01
+
+local-only 新增 Windows x64 ZCode `4.1.2.11125` 适配，并在隔离宿主验证了无登录本地链路和网关重连。
+
+### 新增
+
+**Windows 4.1.2.11125 适配（[#234](https://github.com/ONEGAYI/ZCode-Plugins/pull/234)）**
+
+- setup 按 exe 完整版本和原版 `app.asar` 摘要自动选档，十份旧档案保持可用。
+- 新包的压缩名相对 4.0.0 整体位移，六个注入锚点按新包逐个核对后登记。
+- 隔离宿主通过无登录冷启动（约 4.6 秒完成配对）、网关重启后重配对、stdio 只读查询和关闭模式的对照；真实包副本通过补丁应用和逐字节还原。
+
+### 其他改进
+
+- 隔离调试技能补充同用户验收的注册表备份、核对与恢复做法：在限定的子树做全量快照与前后差，内容筛选只用于定位。配套工具不进发布目录（[#234](https://github.com/ONEGAYI/ZCode-Plugins/pull/234)）。
+
+> **联网边界**：local-only 的远控链路走回环，ZCode 更新检查仍可直连。本轮未验证完全离线、在线 relay、手机远控或 MCP 写工具。
+
+> **验收范围**：发行包已在隔离数据根从离线包安装，版本与依赖检查通过；已安装的 common 对本机 `4.1.2.11125` 原包只读选档正确。未在日常宿主应用补丁。
+
+> **使用说明**：升级 common 不会改写 ZCode。启用 local-only 时，先用 setup 生成命令，退出目标 Desktop 后再应用。
+
 ## [0.11.0] - 2026-11-25
 
 为 Linux Source Server 提供同机连接，让 SSH 远程项目不经 Windows 桌面网关也能自动命名。
@@ -301,6 +323,7 @@ local-only 新增 Windows ZCode `3.18.1.10376` 适配，setup 可为这一发行
 > **联网边界**：local-only 免除官方远控连接，模型服务与套餐查询仍需相应服务可达。日常安装与在线 relay 的实际用户验收独立于隔离开发验证。
 
 <!-- 变更链接 -->
+[0.11.1]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.25...plugins-2026.12.01
 [0.11.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.23...plugins-2026.11.25
 [0.10.8]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.21...plugins-2026.11.23
 [0.10.7]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.19...plugins-2026.11.21

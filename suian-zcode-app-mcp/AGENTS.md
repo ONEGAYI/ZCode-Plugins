@@ -41,22 +41,22 @@
 | --- | --- |
 | cli.mjs | stdio 入口、数据库/公共网关配置路径、显式公共位置参数（--installed-plugins/--common-root 源码调试用）；旧 stdin DPAPI 保存入口兼容 |
 | common-client.mjs | 本地薄适配模块：公共函数唯一入口，惰性 loadCommonModule('client'/'client-install')，声明 API 与最低版本；导入不触发定位 |
-| config.mjs | MCP 和原生 Hook 共用的外置配置、路径优先级与 Desktop 应用版本来源 |
+| config.mjs | MCP 和原生 Hook 共用的外置配置、路径优先级与 Desktop 应用版本来源；读取自建 GitLab 实例列表 gitlabHosts |
 | .zcode-plugin/plugin.json / .mcp.json | 原生元信息与 stdio 注册；参数 --config 指向外置配置（发布版清单指向 dist 入口，模板变量语义不变） |
 | build-release.mjs | 发布目录构建（PKG-03）：esbuild 多入口 bundle（SDK/zod 内联）、ui/skills/许可组装、release.json 与构建输入记录；强制 common 输入仅薄定位器 |
 | skills/ | setup / configuration / sessions / automations / artifacts / glm / debug，paths.md 统一路径与配置说明 |
 | server.mjs | MCP 工具注册、参数校验与结构化响应 |
 | tool-result.mjs | 关键状态简报与完整结构化结果；完整数据是否同时写入 content 按宿主应用版本决定（ZCode 3.19 起与版本未知写入，更早的版本保持纯摘要；面板专用工具始终纯摘要），createToolResult 按版本绑定；保留公共层分层诊断，stderr 仅写时间、工具名和安全诊断，不写参数或异常正文 |
 | caller.mjs | 每次请求的发起会话定位：MCP 元数据优先，trace_id 与工具名只读匹配本地调用记录 |
-| artifacts.mjs | 插件 SQLite 的当前状态、CAS、服务记录时间、双向创建关系、不可变快照和幂等分叉初始化；每次读取工件登记与 session_title；可选 artifact_status 表持久化 PR/议题成功快照，读取时附加 github_status，不写回登记、revision 或历史快照；可选 notify 钩子在工件实际写入事务 COMMIT 后触发变更信号 |
+| artifacts.mjs | 插件 SQLite 的当前状态、CAS、服务记录时间、双向创建关系、不可变快照和幂等分叉初始化；每次读取工件登记与 session_title；可选 artifact_status 表保存 PR/MR/议题成功快照，按来源附加 github_status 或 gitlab_status，不写回登记、revision 或历史快照；可选 notify 钩子在工件实际写入事务 COMMIT 后触发变更信号 |
 | artifact-host.mjs | 只读宿主消息的原始 Stop 断点与隐藏 forkOrigin，不用时间或父最新状态猜测 |
-| artifact-tools.mjs / artifact-ui.mjs | 当前调用者唯一定位、get 列表/详情与 set 注册（写入经 notify 钩子推送变更信号）、面板专用 PR/议题状态与本机定位工具（默认禁用，UI 能力协商成功后仅 app 可见；状态经同一工具两分支一次往返，定位仅收 ref、命中当前会话 file 条目才执行），以及调用公共 UI 能力判定后启用的页面资源 |
-| artifact-status.mjs | 面板专用 PR/议题状态拉取服务：gh 子进程与超时上限，正式服务使用工件库持久化成功快照；新鲜期命中不起子进程、超时沿用旧数据标 stale、失败逐条报错并清缓存；存储错误直接报错 |
+| artifact-tools.mjs / artifact-ui.mjs | 当前调用者唯一定位、get 列表/详情与 set 注册（写入经 notify 钩子推送变更信号）、面板专用 PR/MR/议题状态与本机定位工具（默认禁用，UI 能力协商成功后仅 app 可见；状态经同一工具两分支一次往返，定位仅收 ref、命中当前会话 file 条目才执行），以及调用公共 UI 能力判定后启用的页面资源 |
+| artifact-status.mjs | 面板专用状态查询：GitHub PR/议题经 gh，GitLab MR 经 glab 和显式自建域名配置，复用 CLI 登录态；新鲜期内复用工件库快照，超时用旧数据并标 stale，失败逐条报错并清缓存；存储错误单独报错 |
 | artifact-reveal.mjs | 面板专用本机定位服务：执行前 stat 探测（缺失拒绝、其它错误降级文件语义）、按平台构造 explorer/open/xdg-open 命令（win32 退出码 0/1 均视为已启动）、预检与命令共用整体期限（stat 悬挂按超时回报，迟到结果不启动打开）、无法启动或超时按失败回报 |
 | artifact-resources.mjs | 单一信号资源 suian-artifacts://current（list/read 与 resources/subscribe/unsubscribe）；read 按请求上下文尽力解析会话，实际写入后向已订阅 URI 推送 notifications/resources/updated，页面只当信号、数据走 get_artifacts |
 | artifact-hook.mjs / hooks/hooks.json | 同步 SessionStart 初始化、UserPromptSubmit 简略摘要和 Stop 断点快照 |
 | artifact-prompt.mjs | 自动登记入口、分类统计和有类别保底的 20 条/9000 字符工件简表；只裁剪注入内容，不改变存储 |
-| ui/artifacts.html | 原生折叠分组列表与详情页，共用 get；会话详情实时查询，条目以文本呈现，资源不在页面编辑；桥支持时订阅信号资源实现列表与详情的自动刷新，refresh 重入合并，无桥静默保持手动刷新；PR 条目经面板专用状态通道显示状态图形与行尾增删行数，议题条目同通道显示开放/已关闭图形与行尾评论气泡数，超时追加黄色钟表，逐条出错或通道整次失败清状态回默认图标；file 条目详情页可经本机定位通道在资源管理器中打开，缺失态按钮灰化，失败行内回报，迟到回执不跨条目污染状态行 |
+| ui/artifacts.html | 原生折叠分组列表与详情页，共用 get；会话详情实时查询，条目以文本呈现，资源不在页面编辑；桥支持时订阅信号资源实现列表与详情的自动刷新，refresh 重入合并，无桥静默保持手动刷新；PR/MR 显示共用状态图形，只有 GitHub PR 显示增删行数，议题显示状态与评论数，超时追加黄色钟表，失败清状态回默认图标；file 条目详情页可经本机定位通道在资源管理器中打开，缺失态按钮灰化，失败行内回报，迟到回执不跨条目污染状态行 |
 
 | control.mjs | 原 Host 改名读回、指定模型与权限模式创建、消息包装、v4 可选投递策略与提交回执、compact 维护命令与受理回执、归档保护与复原、置顶写与索引读回确认、定时任务启停（zcode-agent setAutomationEnabled + 同 scope listAutomations 读回确认，workspace_key 透传归属标识）；改名/创建后双库标题复核，分叉时回执 warnings；按调用释放连接 |
 | glm.mjs | GLM 个人套餐额度/卡片投影、确认后重置与同次尝试回执；共用 controller 远控互斥 |
@@ -67,6 +67,6 @@
 | mcp.config.example.json | MCP 客户端连接示例 |
 | install.mjs / SKILL.md | 源码路由技能部署、原生外置配置初始化与指定旧根迁移；checkRuntime 经 client-install 定位，公共前提失败在迁移/写配置前退出；--check-only 零副作用 |
 | vendor/NOTICE.md | 公共消息投影库的来源与许可指针 |
-| tests/ | 真实 SQLite fixture、MCP/stdio、正式 Hook 与工件简表选择/裁剪契约测试；release-package 验证解包产物（隔离 stdio/Hook/UI 资源/install 零副作用与无 common 内联），fixtures 顶层提供进程内公共锚点 |
+| tests/ | 真实 SQLite fixture、MCP/stdio、正式 Hook 与工件简表选择/裁剪契约测试；artifact-mr.browser.mjs 为可单独运行的 MR 面板回归；release-package 验证解包产物（隔离 stdio/Hook/UI 资源/install 零副作用与无 common 内联），fixtures 顶层提供进程内公共锚点 |
 | docs/ | 研究、工具规格、ADR、开票草稿与脱敏验收证据；agents/ 保存开票和领域文档入口 |
 | experiments/relay-gateway/ | 历史网关实验证据与迁移指针；实现统一维护于 `../suian-zcode-common/` |

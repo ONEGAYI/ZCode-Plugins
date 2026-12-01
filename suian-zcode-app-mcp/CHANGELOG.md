@@ -2,6 +2,26 @@
 
 本文件记录 suian-zcode-app-mcp 的用户可感知变化，版本独立于 common 和自动命名插件。
 
+## [0.12.0] - 2026-12-01
+
+工件面板可以显示 GitLab MR 的状态：通过本机 `glab` 查询，GitHub 的 PR 与议题继续使用 `gh`。
+
+### 新功能
+
+**工件面板的 GitLab MR 状态（#233）**
+
+- 把 GitLab MR 登记为 `kind: pr`，面板显示与 GitHub PR 相同的五种状态图形：已合并、已关闭、冲突、草稿、开放；详情页显示「MR 状态」。GitLab MR 不显示增删行数。
+- `gitlab.com` 无需配置。自建实例在插件 `dataPath/config.json` 的 `gitlabHosts` 中列出精确域名，可带部署子路径；做法见[配置说明](skills/configuration/SKILL.md#查询-gitlab-mr)。
+- 只查询 `gitlab.com` 和 `gitlabHosts` 中显式列出的实例，不根据当前目录或链接参数猜测。带非默认网页端口的 MR 链接仍可打开，但不查询状态。
+- 两种 CLI 复用各自在本机的登录态，插件不提取或保存凭证。
+- 首屏使用最近成功的状态快照，新鲜期内不重复查询；CLI 不可用、未认证或查询失败时回退默认图标，超时沿用旧快照并标出黄色钟表。
+- `gitlabHosts` 格式无效时只停用自建实例的查询，GitHub、`gitlab.com` 和其他 MCP 工具照常使用。
+- 没有可用状态时使用绿色默认图标，不标为开放；PR 与 MR 中紫色表示已合并。
+
+> **升级说明**：更新后需开启新的 MCP 会话，才会加载新版本的服务进程。需要 GitLab MR 状态时，先在 ZCode 的启动环境里安装 `glab` 并登录对应实例。
+
+> **验收范围**：CLI 桩、可控时钟、真实 SQLite 与 Chromium 面板回归已通过；发行包已在隔离数据根从离线包安装，MCP 服务经安装记录启动并列出工具。真实 GitLab 仓库与 Desktop 窗口的 MR 状态尚未验收。
+
 ## [0.11.9] - 2026-11-26
 
 修复 ZCode 3.19 起模型只能读到工具结果一行简报的问题：完整数据是否进入模型可见文本，现在按宿主应用版本决定。
@@ -426,6 +446,7 @@
 较早版本链接保留对应源码提交；采用 Release 分发后的新版本链接指向实际发布标签。
 
 <!-- 变更链接 -->
+[0.12.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.26...plugins-2026.12.01
 [0.11.9]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.11.1...plugins-2026.11.26
 [0.11.8]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.11...plugins-2026.11.11.1
 [0.11.6]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.04...plugins-2026.11.05

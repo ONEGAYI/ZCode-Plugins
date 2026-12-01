@@ -60,7 +60,7 @@ function storedState(db, sessionId) {
   return row ? { revision: row.revision, items: JSON.parse(row.items), ...(row.inheritance ? { inheritance: JSON.parse(row.inheritance) } : {}) } : { revision: 0, items: [] };
 }
 
-export function createArtifactStore({ artifactDbPath, sessionDbPath, indexDbPath, now = Date.now, notify }) {
+export function createArtifactStore({ artifactDbPath, sessionDbPath, indexDbPath, now = Date.now, notify, resolveGitLabMr }) {
   // 写入成功后的变更通知（COMMIT 之后调用）：仅 server 进程注入，用于向已订阅的工件面板推送 resources/updated；
   // hooks 进程等无 MCP 连接的调用方不注入，保持静默。initialize/snapshot 不触发（不改工件状态内容）。
   const changed = () => notify?.();
@@ -223,8 +223,11 @@ export function createArtifactStore({ artifactDbPath, sessionDbPath, indexDbPath
           const title = directed.kind === 'session' ? titles.get(directed.ref) : null;
           const result = title != null ? { ...directed, session_title: title } : directed;
           if (['pr', 'issue'].includes(result.kind)) {
-            const status = readStatus(db, JSON.stringify([result.kind, result.ref]));
-            if (status) result.github_status = status;
+            // 按当前部署前缀读 MR 快照；前缀变化后不能把旧项目的状态显示给新项目。
+            const mrKey = result.kind === 'pr' ? resolveGitLabMr?.(result.ref)?.cacheKey : undefined;
+            const status = readStatus(db, mrKey ?? JSON.stringify([result.kind, result.ref]));
+            if (status && mrKey) result.gitlab_status = status;
+            else if (status && status.provider !== 'gitlab') result.github_status = status;
           }
           return result;
         });

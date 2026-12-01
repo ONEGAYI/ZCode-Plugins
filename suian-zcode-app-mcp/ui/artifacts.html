@@ -7,7 +7,7 @@
 <style>
 :root{color-scheme:light;--bg:#fff;--ink:#25272c;--muted:#85878d;--line:#ececef;--hover:#f5f5f7;--accent:#9b5cff;--file:#5282c9;--link:#459576;--issue:#b3872e;--error:#ac5b25;--closed:#b8433b;--conflict:#9c6b00;--clock:#8f7a1d}
 :root[data-theme=dark]{color-scheme:dark;--bg:#202124;--ink:#e5e5e9;--muted:#a0a1aa;--line:#38393f;--hover:#2d2e34;--accent:#bc8aff;--file:#8caff0;--link:#85bea4;--issue:#d6ad63;--error:#edb586;--closed:#e07b72;--conflict:#d9a44a;--clock:#cbb14e}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}main{padding:18px 20px;max-width:880px;margin:auto}button,a,summary{-webkit-tap-highlight-color:transparent}button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}button:disabled{cursor:wait;opacity:.5}button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--file);outline-offset:3px;border-radius:5px}header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:34px}h1{margin:0;font-size:18px;font-weight:600}.refresh{padding:5px 8px;border-radius:6px;color:var(--muted)}.refresh:hover,.back:hover{background:var(--hover);color:var(--ink)}.context{font-size:12px;color:var(--muted);margin:4px 0 18px}details{border-top:1px solid var(--line);padding:12px 0 10px}details:last-child{border-bottom:1px solid var(--line)}summary{display:flex;align-items:center;gap:9px;cursor:pointer;list-style:none;color:var(--muted);padding:2px 0 7px;user-select:none}summary::-webkit-details-marker{display:none}.chevron{width:14px;height:14px;transition:transform .15s;flex:none}details[open] .chevron{transform:rotate(90deg)}.count{margin-left:auto;min-width:22px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}.entries{list-style:none;padding:0;margin:0}.entry{width:100%;display:flex;align-items:center;gap:11px;padding:9px 4px;text-align:left;border-radius:6px;min-width:0}.entry:hover{background:var(--hover)}.entry-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.icon{width:19px;height:19px;flex:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;fill:none}.icon.pr{color:var(--accent)}.icon.file{color:var(--file)}.icon.link{color:var(--link)}.icon.issue{color:var(--issue)}.icon.missing{opacity:.4}.icon.pr[data-state=open]{color:var(--link)}.icon.pr[data-state=draft]{color:var(--muted)}.icon.pr[data-state=conflict]{color:var(--conflict)}.icon.pr[data-state=merged]{color:var(--accent)}.icon.pr[data-state=closed]{color:var(--closed)}.icon.pr path.dash{stroke-dasharray:3 3}.icon.issue[data-state=open]{color:var(--link)}.icon.issue[data-state=closed]{color:var(--accent)}.icon.clock{width:14px;height:14px;color:var(--clock)}.icon.bubble{width:14px;height:14px;color:var(--muted)}.diff{display:inline-flex;align-items:center;gap:7px;flex:none;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}.diff .additions{color:var(--link)}.diff .deletions{color:var(--closed)}.issue-meta{display:inline-flex;align-items:center;gap:5px;flex:none;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}.direction{font-size:11px;color:var(--muted);flex:none}.group-empty{font-size:12px;color:var(--muted);padding:7px 25px}#empty{padding:14px 0;color:var(--muted);font-size:13px}#diagnostic{padding:10px 12px;margin:12px 0;background:var(--hover);border-left:2px solid var(--error);font-size:12px;color:var(--error)}#status,#detail-status{font-size:11px;color:var(--muted);margin:16px 0 0}.error{color:var(--error)!important}.back{display:flex;align-items:center;gap:5px;padding:5px 0;border-radius:5px;color:var(--muted);font-size:13px}.detail-header{border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:20px}.detail-title{display:flex;align-items:flex-start;gap:10px;margin:0 0 18px}.detail-title .icon{margin-top:5px}.detail-title h2{font-size:18px;line-height:1.5;margin:0;font-weight:600;overflow-wrap:anywhere;min-width:0}dl{margin:0}dl>div{padding:10px 0;border-bottom:1px solid var(--line)}dt{font-size:12px;color:var(--muted);margin-bottom:3px}dd{margin:0;overflow-wrap:anywhere}a{color:var(--file);text-decoration:none}a:hover{text-decoration:underline}.ref{font:12px/1.7 ui-monospace,Consolas,monospace;white-space:pre-wrap;user-select:text}.reveal{display:inline-flex;align-items:center;gap:7px;padding:7px 14px;border:1px solid var(--line);border-radius:6px;font-size:13px}.reveal:hover:not(:disabled){background:var(--hover);border-color:var(--file)}.reveal:disabled{cursor:not-allowed;opacity:.45}.session-details{padding-top:20px}.session-details h3{font-size:13px;font-weight:500;color:var(--muted);margin:0 0 8px}.state{display:inline-flex;align-items:center;gap:7px;font-size:14px}.state::before{content:"";width:7px;height:7px;background:var(--link);border-radius:50%}.state[data-state=running]::before{background:var(--file)}.state[data-state=error]::before{background:var(--error)}.session-error{overflow-wrap:anywhere;font-size:13px;color:var(--error)}[hidden]{display:none!important}@media(max-width:340px){main{padding:14px}.direction{font-size:10px}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif}main{padding:18px 20px;max-width:880px;margin:auto}button,a,summary{-webkit-tap-highlight-color:transparent}button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}button:disabled{cursor:wait;opacity:.5}button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--file);outline-offset:3px;border-radius:5px}header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:34px}h1{margin:0;font-size:18px;font-weight:600}.refresh{padding:5px 8px;border-radius:6px;color:var(--muted)}.refresh:hover,.back:hover{background:var(--hover);color:var(--ink)}.context{font-size:12px;color:var(--muted);margin:4px 0 18px}details{border-top:1px solid var(--line);padding:12px 0 10px}details:last-child{border-bottom:1px solid var(--line)}summary{display:flex;align-items:center;gap:9px;cursor:pointer;list-style:none;color:var(--muted);padding:2px 0 7px;user-select:none}summary::-webkit-details-marker{display:none}.chevron{width:14px;height:14px;transition:transform .15s;flex:none}details[open] .chevron{transform:rotate(90deg)}.count{margin-left:auto;min-width:22px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}.entries{list-style:none;padding:0;margin:0}.entry{width:100%;display:flex;align-items:center;gap:11px;padding:9px 4px;text-align:left;border-radius:6px;min-width:0}.entry:hover{background:var(--hover)}.entry-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}.icon{width:19px;height:19px;flex:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;fill:none}.icon.pr{color:var(--link)}.icon.file{color:var(--file)}.icon.link{color:var(--link)}.icon.issue{color:var(--issue)}.icon.missing{opacity:.4}.icon.pr[data-state=open]{color:var(--link)}.icon.pr[data-state=draft]{color:var(--muted)}.icon.pr[data-state=conflict]{color:var(--conflict)}.icon.pr[data-state=merged]{color:var(--accent)}.icon.pr[data-state=closed]{color:var(--closed)}.icon.pr path.dash{stroke-dasharray:3 3}.icon.issue[data-state=open]{color:var(--link)}.icon.issue[data-state=closed]{color:var(--accent)}.icon.clock{width:14px;height:14px;color:var(--clock)}.icon.bubble{width:14px;height:14px;color:var(--muted)}.diff{display:inline-flex;align-items:center;gap:7px;flex:none;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}.diff .additions{color:var(--link)}.diff .deletions{color:var(--closed)}.issue-meta{display:inline-flex;align-items:center;gap:5px;flex:none;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}.direction{font-size:11px;color:var(--muted);flex:none}.group-empty{font-size:12px;color:var(--muted);padding:7px 25px}#empty{padding:14px 0;color:var(--muted);font-size:13px}#diagnostic{padding:10px 12px;margin:12px 0;background:var(--hover);border-left:2px solid var(--error);font-size:12px;color:var(--error)}#status,#detail-status{font-size:11px;color:var(--muted);margin:16px 0 0}.error{color:var(--error)!important}.back{display:flex;align-items:center;gap:5px;padding:5px 0;border-radius:5px;color:var(--muted);font-size:13px}.detail-header{border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:20px}.detail-title{display:flex;align-items:flex-start;gap:10px;margin:0 0 18px}.detail-title .icon{margin-top:5px}.detail-title h2{font-size:18px;line-height:1.5;margin:0;font-weight:600;overflow-wrap:anywhere;min-width:0}dl{margin:0}dl>div{padding:10px 0;border-bottom:1px solid var(--line)}dt{font-size:12px;color:var(--muted);margin-bottom:3px}dd{margin:0;overflow-wrap:anywhere}a{color:var(--file);text-decoration:none}a:hover{text-decoration:underline}.ref{font:12px/1.7 ui-monospace,Consolas,monospace;white-space:pre-wrap;user-select:text}.reveal{display:inline-flex;align-items:center;gap:7px;padding:7px 14px;border:1px solid var(--line);border-radius:6px;font-size:13px}.reveal:hover:not(:disabled){background:var(--hover);border-color:var(--file)}.reveal:disabled{cursor:not-allowed;opacity:.45}.session-details{padding-top:20px}.session-details h3{font-size:13px;font-weight:500;color:var(--muted);margin:0 0 8px}.state{display:inline-flex;align-items:center;gap:7px;font-size:14px}.state::before{content:"";width:7px;height:7px;background:var(--link);border-radius:50%}.state[data-state=running]::before{background:var(--file)}.state[data-state=error]::before{background:var(--error)}.session-error{overflow-wrap:anywhere;font-size:13px;color:var(--error)}[hidden]{display:none!important}@media(max-width:340px){main{padding:14px}.direction{font-size:10px}}
 </style>
 </head>
 <body>
@@ -61,13 +61,15 @@ const issueStates = {
 };
 let selectedRef, detailRequest = 0, currentDetail = null;
 // 面板状态通道（get_pr_statuses）最近一次结果，按条目类型分桶：
-// PR：ref -> {status,additions,deletions,fetched_at[,stale]}；议题：ref -> {state,comments,fetched_at[,stale]}；出错均为 {error}
+// GitHub PR 与 GitLab MR 共用 PR 图形；GitLab 快照有 provider，增删行数只在 GitHub PR 快照中。
+// 议题：ref -> {state,comments,fetched_at[,stale]}；出错均为 {error}。
 let prStatuses = {}, issueStatuses = {};
 function restoreStatuses(items) {
   for (const item of items) {
     const bucket = item.kind === 'pr' ? prStatuses : item.kind === 'issue' ? issueStatuses : null;
+    const snapshot = item.github_status ?? item.gitlab_status;
     // 只初始化尚未查询的条目，避免列表重绘时覆盖本页较新的回执或明确错误。
-    if (bucket && item.github_status && !Object.hasOwn(bucket, item.ref)) bucket[item.ref] = item.github_status;
+    if (bucket && snapshot && !Object.hasOwn(bucket, item.ref)) bucket[item.ref] = snapshot;
   }
 }
 const display = item => item.session_title ?? item.label;
@@ -87,13 +89,14 @@ function icon(kind, direction, item) {
   node.setAttribute('class', 'icon ' + kind + (item?.missing ? ' missing' : ''));
   node.setAttribute('aria-hidden', 'true'); node.dataset.icon = key; node.innerHTML = paths[key]; return node;
 }
+const prStatusLabel = status => status.provider === 'gitlab' ? 'MR 状态' : 'PR 状态';
 function prStateIcon(status) {
   const state = prStates[status.status] ?? { name: status.status, path: paths.pr };
   const node = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   node.setAttribute('viewBox', '0 0 24 24'); node.setAttribute('class', 'icon pr');
   node.setAttribute('aria-hidden', 'true'); node.dataset.icon = 'pr-' + status.status;
   if (prStates[status.status]) node.dataset.state = status.status;
-  node.innerHTML = state.path; node.append(svgTitle('PR 状态：' + state.name)); return node;
+  node.innerHTML = state.path; node.append(svgTitle(prStatusLabel(status) + '：' + state.name)); return node;
 }
 function issueStateIcon(status) {
   const state = issueStates[status.state] ?? { name: status.state, path: paths.issue };
@@ -115,7 +118,13 @@ function clockIcon(status) {
   node.setAttribute('aria-hidden', 'true'); node.dataset.icon = 'pr-stale';
   node.innerHTML = clockPath; node.append(svgTitle('状态数据停留于 ' + time(status.fetched_at) + '，本次拉取超时未刷新')); return node;
 }
-// 状态装饰幂等：先清旧装饰再按最新结果重画；出错或无数据回默认 pr 图标，不显示数字与钟表
+function diffCounts(status) {
+  if (status.additions == null || status.deletions == null) return;
+  const diff = element('span', 'diff', '');
+  diff.append(element('span', 'additions', '+' + status.additions), element('span', 'deletions', '-' + status.deletions));
+  return diff;
+}
+// 状态装饰幂等：先清旧装饰再按最新结果重画；出错或无数据回默认绿色图标，不显示数字与钟表
 function decoratePrRow(button) {
   button.querySelector(':scope > .diff')?.remove();
   button.querySelector(':scope > .icon.clock')?.remove();
@@ -124,9 +133,8 @@ function decoratePrRow(button) {
   if (current && !usable && current.dataset.state) current.replaceWith(icon('pr'));
   else if (current && usable && current.dataset.state !== status.status) current.replaceWith(prStateIcon(status));
   if (!usable) return;
-  const diff = element('span', 'diff', '');
-  diff.append(element('span', 'additions', '+' + status.additions), element('span', 'deletions', '-' + status.deletions));
-  button.append(diff);
+  const diff = diffCounts(status);
+  if (diff) button.append(diff);
   if (status.stale) button.append(clockIcon(status));
 }
 // 议题行装饰幂等：状态 logo 开放/已关闭，行尾气泡+评论数；超时复用钟表；出错回默认图标且不显示数字
@@ -260,6 +268,12 @@ function renderDetail(detail) {
     element('h2', '', display(item)));
   const list = document.createElement('dl');
   field(list, '类型', names[item.kind] + (item.session_direction ? ' · ' + directions[item.session_direction] : ''));
+  if (usable) {
+    const state = prStates[prStatus.status] ?? { name: prStatus.status };
+    field(list, prStatusLabel(prStatus), state.name + (prStatus.stale ? '（数据停留于 ' + time(prStatus.fetched_at) + '，拉取超时未刷新）' : ''));
+    const diff = diffCounts(prStatus);
+    if (diff) field(list, '代码变更', diff);
+  }
   field(list, '用途', item.purpose);
   let ref = item.ref;
   if (detail.hyperlink && host.hostCapabilities?.openLinks) {
@@ -280,16 +294,6 @@ function renderDetail(detail) {
     if (item.missing) { button.disabled = true; button.title = '路径缺失，无法在资源管理器中打开'; }
     else button.addEventListener('click', () => void revealArtifact(item.ref, button));
     field(list, '操作', button);
-  }
-  if (item.kind === 'pr') {
-    const status = prStatuses[item.ref];
-    if (status && !status.error) {
-      const state = prStates[status.status] ?? { name: status.status };
-      field(list, 'PR 状态', state.name + (status.stale ? '（数据停留于 ' + time(status.fetched_at) + '，拉取超时未刷新）' : ''));
-      const diff = element('span', 'diff', '');
-      diff.append(element('span', 'additions', '+' + status.additions), element('span', 'deletions', '-' + status.deletions));
-      field(list, '代码变更', diff);
-    }
   }
   if (item.kind === 'issue') {
     const status = issueStatuses[item.ref];
