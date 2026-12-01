@@ -13,7 +13,7 @@ description: 隔离 ZCode lab 的搭建、启动与故障诊断：lab/patch 工�
 | --- | --- |
 | lab 工具 | `suian-zcode-common/local-only/lab.mjs`：setup / check / launch / report / teardown |
 | 补丁工具 | `suian-zcode-common/local-only/patch.mjs`：status / prepare / apply / restore |
-| 注册表备份与核对 | `suian-zcode-common/local-only/registry-snapshot.ps1`（`-Out` 全量快照 / `-Apply` 按差异写回并核对当前值）与 `registry-diff.mjs`（比较存在性、类型、原始数据）；见 K33 |
+| 注册表备份与核对 | `suian-zcode-common/local-only/registry-snapshot.ps1`（`-Out` 全量快照；`-Apply` 无名单只预览，带 `-Allow` 名单才写回并核对当前值）与 `registry-diff.mjs`（比较存在性、类型、原始数据与键清单，不完整不出无差异）；见 K33 |
 | 单一数据源 | `lab-env.mjs`（目录树、env 集、包字节身份）、`patch-env.mjs`（锚点、开关约定、退出码） |
 | 宿主插件发现根 | `<lab>/storage/cli/plugins`（由 `ZCODE_STORAGE_DIR` 派生；cache + installed_plugins.json + data/） |
 | 插件启用门槛 | `home/.zcode/cli/config.json` 的 `plugins.enabledPlugins[id]===true` |
