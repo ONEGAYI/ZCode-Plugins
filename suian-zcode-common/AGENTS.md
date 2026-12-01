@@ -88,7 +88,7 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | local-only/profiles.mjs / profiles/ | 补丁随包注册表与逐包档案：按平台、exe 版本、原版 asar SHA-256 唯一精确路由；档案独立维护修订号、入口与注入实现，新增真实包保留旧档案及回归 |
 | local-only/patch-env.mjs | 通用备份/状态后缀与失败退出码；兼容转出既有 Windows 3.16.2 档案注入接口，不作为多包全局版本源 |
 | local-only/patch.mjs | status/prepare/apply/restore 统一按档案识别；格式 1 记录兼容、格式 2 绑定档案/平台；候选与目标同档案后才允许写入，旧补丁自备份升级；拒绝跨包/降级/损坏状态，保留运行实例及摘要检查 |
-| local-only/registry-snapshot.ps1 / registry-diff.mjs | 同用户隔离验收的注册表备份与核对（不进发布目录）：限定子树全量导出键、值名含默认值、类型与原始数据，不按内容筛选；按键和值名区分改动、新增、删除，限定根不同拒绝比较；写回只处理改动项并先核对当前值未被其它进程改动，新增与删除只报告 |
+| local-only/registry-snapshot.ps1 / registry-diff.mjs | 同用户隔离验收的注册表备份与核对（不进发布目录）：限定子树全量导出键、值名含默认值、类型与原始数据，不按内容筛选；按键和值名区分改动、新增、删除，限定根不同拒绝比较；写回不带人工确认的名单时只预览，带名单时只写回名单内改动项并先核对当前值未被其它进程改动，名单外与新增删除只报告 |
 | tests/local-only-routing.test.mjs | 两合成包独立入口/修订号路由、历史状态/候选兼容、同包升级与还原、跨档案/降级/未知包/损坏记录拒绝且目标不写入 |
 | tests/local-only-lab.test.mjs | LO-01 契约测试：目录树/启动器/清单、身份不匹配拒绝、越界路径检出、副本篡改检出、BOM 与 WQL 转义回归、teardown 只清 lab 内 |
 | tests/local-only-fixture.mjs | LO-03 提取的契约共享 fixture：真实产物锚点切片（含 v2 注入点）与合成 asar 构造；顶层预置压缩名占位（let b2）防注入体向模块顶层引入裸 var 的回归 |

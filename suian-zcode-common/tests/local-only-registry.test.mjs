@@ -107,49 +107,71 @@ test('Windows 注册表往返：全量快照、差异、写回前核对当前值
       `Set-Item -Path '${key}' -Value '"C:\\App\\ZCode.exe" --open-workspace "%1"'`,
       `New-ItemProperty -Path '${key}' -Name 'Icon' -PropertyType String -Value 'C:\\App\\ZCode.exe' -Force | Out-Null`,
       `New-ItemProperty -Path '${key}' -Name 'Dropped' -PropertyType DWord -Value 7 -Force | Out-Null`,
+      `New-Item -Path 'HKCU:\\${sub}\\Other\\command' -Force | Out-Null`,
+      `Set-Item -Path 'HKCU:\\${sub}\\Other\\command' -Value '"C:\\Other\\app.exe" -- "%1"'`,
     ].join('; '));
     const a = join(dir, 'a.json');
     const b = join(dir, 'b.json');
     const c = join(dir, 'c.json');
     const diffPath = join(dir, 'diff.json');
     const first = runScript(['-Out', a, '-Root', sub]);
-    assert.equal(first.values, 3);
+    assert.equal(first.values, 4);
     // -Needle 只在摘要里计数，用于定位关注项；快照内容不变。回归：循环变量与带类型约束的参数同名时，
     // 循环变量被转回单元素数组，统计字典的键随之变成数组而无法序列化。
     const located = runScript(['-Out', join(dir, 'n.json'), '-Root', sub, '-Needle', 'App\\ZCode.exe']);
-    assert.equal(located.values, 3);
+    assert.equal(located.values, 4);
     assert.deepEqual(located.needles, { 'App\\ZCode.exe': 2 });
     assert.equal(diffSnapshots(readJson(a), readJson(join(dir, 'n.json'))).clean, true);
     // 模拟副本改写：默认值与图标改向 lab 路径，新增一个值，删除一个值。
+    // 同时模拟另一个程序在两次采集之间更新自己已经存在的值（PR234-002：全量差异不区分改动归属）。
+    const other = `HKCU:\\${sub}\\Other\\command`;
     runPs([
       `Set-Item -Path '${key}' -Value '"C:\\Lab\\app\\ZCode.exe" --open-workspace "%1"'`,
       `Set-ItemProperty -Path '${key}' -Name 'Icon' -Value 'C:\\Icons\\lab.ico'`,
       `New-ItemProperty -Path '${key}' -Name 'Added' -PropertyType String -Value 'x' -Force | Out-Null`,
       `Remove-ItemProperty -Path '${key}' -Name 'Dropped'`,
+      `Set-Item -Path '${other}' -Value '"C:\\Other\\app.exe" --updated "%1"'`,
     ].join('; '));
-    assert.equal(runScript(['-Out', b, '-Root', sub]).values, 3);
+    assert.equal(runScript(['-Out', b, '-Root', sub]).values, 4);
     const diff = diffSnapshots(readJson(a), readJson(b));
-    assert.deepEqual(diff.summary, { changed: 2, added: 1, removed: 1 });
+    assert.deepEqual(diff.summary, { changed: 3, added: 1, removed: 1 });
     writeJson(diffPath, { formatVersion: 1, kind: 'local-only-registry-diff', roots: readJson(a).roots, changed: diff.changed, added: diff.added, removed: diff.removed });
-    // 写回前当前值又被其它进程改动：跳过，不覆盖。
+    // 写回前 Menu 的当前值又被其它进程改动：跳过，不覆盖。
     runPs(`Set-Item -Path '${key}' -Value '"C:\\Other\\ZCode.exe" -- "%1"'`);
-    const guarded = runScript(['-Apply', diffPath]);
+    // 不带名单：只预览。列出核对会通过的改动，但不写任何值。
+    const preview = runScript(['-Apply', diffPath]);
+    assert.equal(preview.mode, 'preview');
+    assert.deepEqual(preview.applied, []);
+    assert.deepEqual(preview.previewed.map(x => [x.key.endsWith('Menu\\command'), x.name]), [[true, 'Icon'], [false, '']]);
+    assert.deepEqual(preview.skipped.map(x => x.name), ['']);
+    assert.equal(runPs(`(Get-ItemProperty -Path '${key}').Icon`), 'C:\\Icons\\lab.ico');
+    // 带名单：只写回人工确认属于副本的项；另一个程序的更新即使仍等于事后值也原样保留。
+    const allowPath = join(dir, 'allow.json');
+    writeJson(allowPath, { formatVersion: 1, kind: 'local-only-registry-allowlist', entries: [
+      { key: `HKEY_CURRENT_USER\\${sub}\\Menu\\command`, name: '' }, { key: `HKEY_CURRENT_USER\\${sub}\\MENU\\COMMAND`, name: 'icon' },
+    ] });
+    const guarded = runScript(['-Apply', diffPath, '-Allow', allowPath]);
+    assert.equal(guarded.mode, 'apply');
     assert.deepEqual(guarded.applied.map(x => x.name), ['Icon']);
     assert.deepEqual(guarded.skipped.map(x => x.name), ['']);
+    assert.deepEqual(guarded.notAllowed.map(x => x.key.endsWith('Other\\command')), [true]);
     assert.equal(runPs(`(Get-Item -Path '${key}').GetValue('')`), '"C:\\Other\\ZCode.exe" -- "%1"');
+    assert.equal(runPs(`(Get-Item -Path '${other}').GetValue('')`), '"C:\\Other\\app.exe" --updated "%1"');
     // 当前值回到事后快照记录后才写回；新增与删除的值只报告，不自动处理。
     runPs(`Set-Item -Path '${key}' -Value '"C:\\Lab\\app\\ZCode.exe" --open-workspace "%1"'`);
-    const applied = runScript(['-Apply', diffPath]);
+    const applied = runScript(['-Apply', diffPath, '-Allow', allowPath]);
     assert.deepEqual(applied.applied.map(x => x.name), ['']);
     assert.equal(applied.reported.added, 1);
     assert.equal(applied.reported.removed, 1);
     runScript(['-Out', c, '-Root', sub]);
     const after = diffSnapshots(readJson(a), readJson(c));
-    assert.equal(after.changed.length, 0);
+    // 剩余的改动只有另一个程序的更新：没有被回滚。
+    assert.deepEqual(after.changed.map(x => x.key.endsWith('Other\\command')), [true]);
     assert.deepEqual(after.added.map(x => x.name), ['Added']);
     assert.deepEqual(after.removed.map(x => x.name), ['Dropped']);
     assert.equal(runPs(`(Get-Item -Path '${key}').GetValue('')`), '"C:\\App\\ZCode.exe" --open-workspace "%1"');
     assert.equal(runPs(`(Get-ItemProperty -Path '${key}').Icon`), 'C:\\App\\ZCode.exe');
+    assert.equal(runPs(`(Get-Item -Path '${other}').GetValue('')`), '"C:\\Other\\app.exe" --updated "%1"');
   } finally {
     runPs(`Remove-Item -Path 'HKCU:\\${sub}' -Recurse -Force -ErrorAction SilentlyContinue`);
     rmSync(dir, { recursive: true, force: true });

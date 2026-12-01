@@ -1,12 +1,14 @@
 ﻿# 注册表快照与写回（K33）：同用户隔离验收前后，备份、核对并恢复当前用户的 ZCode 协议与右键菜单注册。
 # 快照（-Out）：在预先限定的子树内全量导出键、值名（含默认值）、类型与原始数据，不按内容筛选；
 #   -Needle 只在摘要里统计匹配项，用于定位关注项，不影响快照内容，也不作为恢复判据。
-# 写回（-Apply <diff.json>）：只处理差异文件中的"改动"项，写回前核对当前值仍等于事后快照记录，
-#   否则跳过并报告；新增与删除的值只计数报告，不自动删除或重建。比较逻辑见 registry-diff.mjs。
+# 写回（-Apply <diff.json>）：全量差异不区分改动归属，所以没有 -Allow <allowlist.json> 时只预览、不写任何值；
+#   带名单时只处理名单内（人工确认属于副本）的"改动"项，写回前核对当前值仍等于事后快照记录，否则跳过并报告；
+#   名单外的改动只报告，新增与删除的值只计数报告，都不自动处理。比较逻辑见 registry-diff.mjs。
 param(
   [string]$Out,
   [string[]]$Root = @(),
   [string]$Apply,
+  [string]$Allow,
   [string[]]$Needle = @()
 )
 $ErrorActionPreference = 'Stop'
@@ -110,34 +112,56 @@ if ($Out) {
 if ($Apply) {
   $diff = Get-Content -LiteralPath $Apply -Raw -Encoding UTF8 | ConvertFrom-Json
   if ($diff.formatVersion -ne 1 -or $diff.kind -ne 'local-only-registry-diff') { throw '差异文件格式不受支持：需要 registry-diff.mjs --out 的产出' }
+  # 全量差异不区分改动归属：别的程序在两次采集之间更新自己已有的值，也会出现在改动里，且同样能通过
+  # "当前值仍等于事后快照"的核对。因此只有人工确认过的名单才能写回；没有名单时只预览，不写任何值。
+  $allowSet = $null
+  if ($Allow) {
+    $allowDoc = Get-Content -LiteralPath $Allow -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($allowDoc.formatVersion -ne 1 -or $allowDoc.kind -ne 'local-only-registry-allowlist' -or @($allowDoc.entries).Count -eq 0) {
+      throw '名单文件格式不受支持：需要 { formatVersion: 1, kind: local-only-registry-allowlist, entries: [{ key, name }] }'
+    }
+    $allowSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in @($allowDoc.entries)) {
+      [void]$allowSet.Add((([string]$entry.key).ToLowerInvariant() + '|' + ([string]$entry.name).ToLowerInvariant()))
+    }
+  }
+  $writable = $null -ne $allowSet
   $applied = New-Object System.Collections.Generic.List[object]
+  $previewed = New-Object System.Collections.Generic.List[object]
   $skipped = New-Object System.Collections.Generic.List[object]
+  $notAllowed = New-Object System.Collections.Generic.List[object]
   foreach ($change in @($diff.changed)) {
     $record = [ordered]@{ key = [string]$change.key; name = [string]$change.name }
+    $recordId = $record.key.ToLowerInvariant() + '|' + $record.name.ToLowerInvariant()
+    if ($allowSet -and -not $allowSet.Contains($recordId)) { $record.reason = 'not_in_allowlist'; $notAllowed.Add($record); continue }
     $wantedName = ([string]$change.name).ToLowerInvariant()
     $subKey = ([string]$change.key) -replace '^HKEY_CURRENT_USER\\', ''
-    $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subKey, $true)
-    if (-not $key) { $record.reason = 'key_missing'; $skipped.Add($record); continue }
+    $regKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subKey, $writable)
+    if (-not $regKey) { $record.reason = 'key_missing'; $skipped.Add($record); continue }
     $actualName = $null
-    foreach ($name in $key.GetValueNames()) { if ($name.ToLowerInvariant() -eq $wantedName) { $actualName = $name; break } }
-    if ($null -eq $actualName) { $record.reason = 'value_missing'; $skipped.Add($record); $key.Close(); continue }
+    foreach ($valueName in $regKey.GetValueNames()) { if ($valueName.ToLowerInvariant() -eq $wantedName) { $actualName = $valueName; break } }
+    if ($null -eq $actualName) { $record.reason = 'value_missing'; $skipped.Add($record); $regKey.Close(); continue }
     # 写回前核对：当前值必须仍等于事后快照记录，否则视为被其它进程改过，不覆盖。
-    $current = Read-Value $key $actualName
+    $current = Read-Value $regKey $actualName
     $currentJson = Json-Compact ([ordered]@{ type = $current.type; data = $current.data })
     $afterJson = Json-Compact ([ordered]@{ type = [string]$change.after.type; data = $change.after.data })
-    if ($currentJson -ne $afterJson) { $record.reason = 'value_changed_since_snapshot'; $skipped.Add($record); $key.Close(); continue }
+    if ($currentJson -ne $afterJson) { $record.reason = 'value_changed_since_snapshot'; $skipped.Add($record); $regKey.Close(); continue }
+    if (-not $writable) { $previewed.Add($record); $regKey.Close(); continue }
     $kind = [Microsoft.Win32.RegistryValueKind]([string]$change.before.type)
-    $key.SetValue($actualName, (Convert-ToRegistryData $kind $change.before.data), $kind)
-    $key.Close()
+    $regKey.SetValue($actualName, (Convert-ToRegistryData $kind $change.before.data), $kind)
+    $regKey.Close()
     $applied.Add($record)
   }
+  $mode = 'preview'
+  if ($writable) { $mode = 'apply' }
   $report = [ordered]@{
-    formatVersion = 1; kind = 'local-only-registry-apply'; applied = $applied.ToArray(); skipped = $skipped.ToArray()
+    formatVersion = 1; kind = 'local-only-registry-apply'; mode = $mode
+    applied = $applied.ToArray(); previewed = $previewed.ToArray(); skipped = $skipped.ToArray(); notAllowed = $notAllowed.ToArray()
     reported = [ordered]@{ added = @($diff.added).Count; removed = @($diff.removed).Count }
   }
   [Console]::Out.WriteLine((Json-Compact $report))
   exit 0
 }
 
-[Console]::Error.WriteLine('用法：registry-snapshot.ps1 -Out <snapshot.json> [-Root <HKCU 子路径[:深度]>...] [-Needle <子串>...] | -Apply <diff.json>')
+[Console]::Error.WriteLine('用法：registry-snapshot.ps1 -Out <snapshot.json> [-Root <HKCU 子路径[:深度]>...] [-Needle <子串>...] | -Apply <diff.json> [-Allow <allowlist.json>]（无名单只预览）')
 exit 2
