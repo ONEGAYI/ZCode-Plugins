@@ -53,9 +53,20 @@
 
 **其它观察**：宿主错误日志在两种模式下各有两条 `[BroadcastHub]` 与 `[task-realtime]` 的消息判别器警告，不涉及远控；未与原版对照，不归因于补丁。事前快照另见两个 CLSID 的 `LocalServer32` 指向早已不存在的旧 lab 副本路径，属此前验证的残留，本轮未修改。
 
+## 发布安装验收
+
+2026-12-01，随 common `0.11.1` 与 app-mcp `0.12.0` 的发行（标签 `plugins-2026.12.01`）执行。资产取自公开预发布地址的匿名下载，插件 ZIP 与离线安装包的 SHA-256 都与发布记录一致。验收在隔离数据根进行，没有替换用户安装缓存，真实的安装清单在验收前后逐字节相同。
+
+- 隔离与安装：用本机 ZCode `4.1.2.11125` 的随包 CLI（zcode `0.18.3`），从 Windows x64 离线包安装四个插件，包内便携 Node.js `24.22.3` 与 sqlite3 `3.54.1` 可用。隔离只靠子进程环境变量（`HOME`、`USERPROFILE`、`APPDATA`、`ZCODE_DATA_BASE_DIR`、`ZCODE_STORAGE_DIR`），CLI 的插件状态实际落在 `ZCODE_STORAGE_DIR` 下；安装前先只读确认 CLI 在隔离根下看不到任何已安装的业务插件。
+- 版本与依赖：common `0.11.1`、title `0.5.0`、app-mcp `0.12.0`、side-editor `0.4.1` 全部启用、无诊断，安装路径与数据路径都在隔离根下；用已安装 common 的 `depcheck-hook.mjs --scan-only` 核对通过。
+- local-only 选档：用已安装 common 的 `local-only/patch.mjs status --target <日常安装目录>` 只读核对本机 `4.1.2.11125` 原包，返回 `profileId` 为 `windows-4.1.2.11125-c6e3d043`、`supported: true`、`patchState: original`，发行目录含该档案文件。
+- 会话 MCP：按宿主的方式注入 `ZCODE_PLUGIN_ROOT` 与 `ZCODE_PLUGIN_DATA`，经安装记录加载已安装的 common，启动已安装 app-mcp `0.12.0` 的发行入口。stdio 握手返回 `0.12.0`，`tools/list` 返回 19 个工具，比上节隔离宿主实测少一个 `list_projects`：隔离根没有桌面端任务索引库，projects 能力探测按旧宿主降级，`list_sessions` 也只覆盖到错误回执。
+- GitLab MR 状态：发行入口含 `gitlabHosts` 的配置读取与两类不支持链接的回执代码。隔离环境没有 `glab` 登录态和 GitLab 实例，状态查询本身未在真实宿主验证。
+- 边界：这是随包 CLI 与 stdio 的无头验收，不是桌面窗口里的会话；未把补丁应用到日常宿主，也未在 Desktop 工件面板里查看 MR 状态。
+
 ## 未执行项
 
 - 未执行 MCP 写工具端到端、在线官方 relay、手机远控和日常安装应用。
-- 未应用到日常宿主，未升版，未推送。
+- 未把补丁应用到日常宿主；发行与安装验收见上节。
 
-探针输出、退出码及保留的发布目录位于忽略目录 `.scratch/lo-4.1.2/`，宿主日志与 lab 报告留档于其下 `native/lab-evidence/`。原包和候选字节不入库。
+探针输出、退出码及保留的发布目录位于忽略目录 `.scratch/lo-4.1.2/`，宿主日志与 lab 报告留档于其下 `native/lab-evidence/`，发布验收的报告在同一忽略目录的 `native/release-accept/`。原包和候选字节不入库。
