@@ -3,7 +3,8 @@
 #   -Needle 只在摘要里统计匹配项，用于定位关注项，不影响快照内容，也不作为恢复判据。
 # 写回（-Apply <diff.json>）：全量差异不区分改动归属，所以没有 -Allow <allowlist.json> 时只预览、不写任何值；
 #   带名单时只处理名单内（人工确认属于副本，键路径与值名分字段匹配）的"改动"项，写回前核对当前值仍等于事后快照记录，否则跳过并报告；
-#   名单外的改动只报告，新增与删除的值只计数报告，都不自动处理。比较逻辑见 registry-diff.mjs。
+#   名单外的改动只报告，新增与删除的值只计数报告，都不自动处理。差异文件必须带显式且为空的 incomplete 数组，
+#   旧版差异或字段缺失一律拒绝写回。比较逻辑见 registry-diff.mjs。
 param(
   [string]$Out,
   [string[]]$Root = @(),
@@ -133,9 +134,11 @@ if ($Out) {
 if ($Apply) {
   $diff = Get-Content -LiteralPath $Apply -Raw -Encoding UTF8 | ConvertFrom-Json
   if ($diff.formatVersion -ne 1 -or $diff.kind -ne 'local-only-registry-diff') { throw '差异文件格式不受支持：需要 registry-diff.mjs --out 的产出' }
-  # 任一份快照采集不完整时，"没有出现在改动里"不能说明值未被改动，拒绝写回。
-  $incomplete = @($diff.incomplete | Where-Object { $null -ne $_ })
-  if ($incomplete.Count -gt 0) { throw ('差异基于不完整的快照，拒绝写回（' + (@($incomplete | ForEach-Object { [string]$_.snapshot }) -join ', ') + '）') }
+  # incomplete 必须是显式数组且为空：旧版比较器产出的差异没有这个字段，字段缺失、null 或其它类型都说明无法确认
+  # 采集完整；任一份快照采集不完整时，"没有出现在改动里"不能说明值未被改动。两种情况都在打开任何键之前拒绝。
+  $incompleteProp = $diff.PSObject.Properties['incomplete']
+  if (-not $incompleteProp -or -not ($incompleteProp.Value -is [System.Array])) { throw '差异文件没有显式的 incomplete 数组（旧版差异、字段缺失或 null），拒绝写回：请用当前 registry-diff.mjs 重新生成' }
+  if ($incompleteProp.Value.Count -gt 0) { throw ('差异基于不完整的快照，拒绝写回（' + (@($incompleteProp.Value | ForEach-Object { [string]$_.snapshot }) -join ', ') + '）') }
   # 全量差异不区分改动归属：别的程序在两次采集之间更新自己已有的值，也会出现在改动里，且同样能通过
   # "当前值仍等于事后快照"的核对。因此只有人工确认过的名单才能写回；没有名单时只预览，不写任何值。
   $allowSet = $null

@@ -372,5 +372,62 @@ test('Windows 写回名单：键路径与值名分字段匹配，拼接后相同
   }
 });
 
+// PR234-005 复审：写回入口曾把缺失的 incomplete 筛成空数组，旧版比较器产出的差异（同 kind、同 formatVersion、
+// 没有该字段）仍能进入写回。差异文件必须带显式且为空的 incomplete 数组，否则拒绝，当前值不变。
+test('Windows 写回：差异文件缺少显式 incomplete 数组时拒绝写回', { skip: process.platform !== 'win32' }, () => {
+  const sub = newSub();
+  const key = `HKCU:\\${sub}\\Menu\\command`;
+  const before = '"C:\\App\\ZCode.exe" "%1"';
+  const after = '"C:\\Lab\\app\\ZCode.exe" "%1"';
+  const dir = mkdtempSync(join(tmpdir(), 'lo-registry-'));
+  const readDefault = () => runPs(`(Get-Item -Path '${key}').GetValue('')`);
+  try {
+    runPs(`New-Item -Path '${key}' -Force | Out-Null; Set-Item -Path '${key}' -Value '${before}'`);
+    const a = join(dir, 'a.json');
+    const b = join(dir, 'b.json');
+    runScript(['-Out', a, '-Root', sub]);
+    runPs(`Set-Item -Path '${key}' -Value '${after}'`);
+    runScript(['-Out', b, '-Root', sub]);
+    const diff = diffSnapshots(readJson(a), readJson(b));
+    assert.deepEqual(diff.incomplete, []);
+    const current = { formatVersion: 1, kind: 'local-only-registry-diff', roots: readJson(a).roots,
+      changed: diff.changed, added: diff.added, removed: diff.removed, incomplete: diff.incomplete };
+    // R2 比较器的产出：同 kind、同 formatVersion，但没有 incomplete 字段，也没有键清单差异。
+    const legacy = { formatVersion: 1, kind: 'local-only-registry-diff', roots: current.roots, changed: diff.changed, added: diff.added, removed: diff.removed,
+      summary: { changed: diff.summary.changed, added: 0, removed: 0 }, clean: false };
+    const { incomplete: dropped, ...missing } = current;
+    const variants = [
+      ['旧版差异（无 incomplete 字段）', legacy],
+      ['当前格式但缺少 incomplete 字段', missing],
+      ['incomplete 为 null', { ...current, incomplete: null }],
+      ['incomplete 不是数组', { ...current, incomplete: 'none' }],
+    ];
+    const allowPath = join(dir, 'allow.json');
+    writeJson(allowPath, { formatVersion: 1, kind: 'local-only-registry-allowlist', entries: [{ key: `HKEY_CURRENT_USER\\${sub}\\Menu\\command`, name: '' }] });
+    const diffPath = join(dir, 'diff.json');
+    // 每个变体都先把当前值放回事后状态：它在名单内、当前值也等于事后快照，唯一能拦住写回的只有 incomplete 字段。
+    const outcomes = [];
+    for (const [label, doc] of variants) {
+      runPs(`Set-Item -Path '${key}' -Value '${after}'`);
+      writeJson(diffPath, doc);
+      const r = runScriptRaw(['-Apply', diffPath, '-Allow', allowPath]);
+      outcomes.push({ label, status: r.status, stderr: r.stderr, value: readDefault() });
+    }
+    assert.deepEqual(outcomes.filter((o) => o.status === 0).map((o) => o.label), [], '进入写回的差异文件');
+    for (const o of outcomes) {
+      assert.match(o.stderr, /incomplete/, o.label);
+      assert.equal(o.value, after, o.label);
+    }
+    // 同一状态下带显式空数组的差异可以写回：拒绝的原因是字段，不是当前值或名单。
+    runPs(`Set-Item -Path '${key}' -Value '${after}'`);
+    writeJson(diffPath, current);
+    assert.deepEqual(runScript(['-Apply', diffPath, '-Allow', allowPath]).applied.map(x => x.name), ['']);
+    assert.equal(readDefault(), before);
+  } finally {
+    runPs(`Remove-Item -Path 'HKCU:\\${sub}' -Recurse -Force -ErrorAction SilentlyContinue`);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 function writeJson(path, value) { writeFileSync(path, JSON.stringify(value)); }
 function readJson(path) { return JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/, '')); }
