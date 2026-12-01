@@ -88,11 +88,13 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | local-only/profiles.mjs / profiles/ | 补丁随包注册表与逐包档案：按平台、exe 版本、原版 asar SHA-256 唯一精确路由；档案独立维护修订号、入口与注入实现，新增真实包保留旧档案及回归 |
 | local-only/patch-env.mjs | 通用备份/状态后缀与失败退出码；兼容转出既有 Windows 3.16.2 档案注入接口，不作为多包全局版本源 |
 | local-only/patch.mjs | status/prepare/apply/restore 统一按档案识别；格式 1 记录兼容、格式 2 绑定档案/平台；候选与目标同档案后才允许写入，旧补丁自备份升级；拒绝跨包/降级/损坏状态，保留运行实例及摘要检查 |
+| local-only/registry-snapshot.ps1 / registry-diff.mjs | 同用户隔离验收的注册表备份与核对（不进发布目录）：限定子树全量导出键、值名含默认值、类型与原始数据，不按内容筛选；按键和值名区分改动、新增、删除，键存在性参与比较，限定根不同拒绝比较；快照带完整性标记，读取失败或缺少标记不能得出无差异；写回不带人工确认的名单时只预览，带名单时只写回名单内改动项并先以序数比较核对当前值未被改动，名单外与新增删除只报告 |
 | tests/local-only-routing.test.mjs | 两合成包独立入口/修订号路由、历史状态/候选兼容、同包升级与还原、跨档案/降级/未知包/损坏记录拒绝且目标不写入 |
 | tests/local-only-lab.test.mjs | LO-01 契约测试：目录树/启动器/清单、身份不匹配拒绝、越界路径检出、副本篡改检出、BOM 与 WQL 转义回归、teardown 只清 lab 内 |
 | tests/local-only-fixture.mjs | LO-03 提取的契约共享 fixture：真实产物锚点切片（含 v2 注入点）与合成 asar 构造；顶层预置压缩名占位（let b2）防注入体向模块顶层引入裸 var 的回归 |
 | tests/local-only-patch.test.mjs | LO-02 契约测试：真实锚点切片注入与 ESM 语法检查、asar 往返/确定性/unpacked 保留、fuse wire 解析、status 三态、身份/锚点失配拒绝、apply 全链与重复识别、运行实例拒绝、restore 摘要核对与目标变化拒绝 |
 | tests/local-only-lifecycle.test.mjs | LO-03 生命周期契约：v2 注入点输出与原版失败契约（官方路径零改写、开关关闭零行为变化）、P1 门控 vm 三态与回环约束、P6 自动启动 vm 行为（幂等/重试/零启动）、v1→v2 升级三路径 |
+| tests/local-only-registry.test.mjs | 注册表快照契约：合成快照覆盖两个 .ico 之间变化、exe 改 .ico 与删除的区分、类型变化与新增/删除归类、限定根不一致拒绝、QWORD 相邻大整数与不安全形式、不完整快照与空键增删；Windows 下在随机临时子键做真实往返：预览不写入、名单内才写回、另一程序的更新保留、当前值已变或仅大小写不同则跳过、不完整差异拒绝写回、QWORD 无损往返 |
 | tests/local-only-<版本>.test.mjs | 逐包档案契约：精确身份路由、摘要不符拒绝、旧档案保留、P1/P6 运行体 vm 行为；3.17.1 起含真实锚点切片全链注入与 node --check 语法验证 |
 | package.json / package-lock.json | 固定 Node/ws 版本与测试入口 |
 | docs/ | [共享运行时与 Release 规格](docs/shared-runtime-release-spec.md)、[开票索引](docs/shared-runtime-release-tickets.md)及脱敏验证证据；历史与本次验证分开 |

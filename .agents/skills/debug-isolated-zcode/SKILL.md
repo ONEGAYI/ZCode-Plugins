@@ -13,6 +13,7 @@ description: 隔离 ZCode lab 的搭建、启动与故障诊断：lab/patch 工�
 | --- | --- |
 | lab 工具 | `suian-zcode-common/local-only/lab.mjs`：setup / check / launch / report / teardown |
 | 补丁工具 | `suian-zcode-common/local-only/patch.mjs`：status / prepare / apply / restore |
+| 注册表备份与核对 | `suian-zcode-common/local-only/registry-snapshot.ps1`（`-Out` 全量快照；`-Apply` 无名单只预览，带 `-Allow` 名单才写回并核对当前值）与 `registry-diff.mjs`（比较存在性、类型、原始数据与键清单，不完整不出无差异）；见 K33 |
 | 单一数据源 | `lab-env.mjs`（目录树、env 集、包字节身份）、`patch-env.mjs`（锚点、开关约定、退出码） |
 | 宿主插件发现根 | `<lab>/storage/cli/plugins`（由 `ZCODE_STORAGE_DIR` 派生；cache + installed_plugins.json + data/） |
 | 插件启用门槛 | `home/.zcode/cli/config.json` 的 `plugins.enabledPlugins[id]===true` |
@@ -38,7 +39,7 @@ description: 隔离 ZCode lab 的搭建、启动与故障诊断：lab/patch 工�
 7. **时序层**：开关、标志、provider 配置的求值时机 vs 创建时机（K5、K28）。判据：每个求值点都晚于其输入的创建点。
 8. **归属层**：会话、策略、安装记录、恢复副本、评论状态只落 lab；源文件、恢复副本、评论是三份独立回执（K29）。判据：每份回执都有落点证据。
 
-Windows 副本仍会自动注册当前用户的 `zcode:` 协议和右键菜单，数据目录隔离不覆盖这些注册。严格隔离需独立 Windows 用户或虚拟环境；同用户运行须事先备份并核对恢复（见 K13 的证据链接）。
+Windows 副本仍会自动注册当前用户的 `zcode:` 协议和右键菜单，数据目录隔离不覆盖这些注册。严格隔离需独立 Windows 用户或虚拟环境；同用户运行须事先备份并核对恢复（边界见 K13 的证据链接，做法见 K33）。
 
 "设置了变量"不等于"实际生效"——以 check 输出与日志中的实际路径为判据。
 
@@ -71,6 +72,7 @@ Windows 副本仍会自动注册当前用户的 `zcode:` 协议和右键菜单�
 | 评论状态不可用 / 正文丢失 | K29 |
 | 命名没发生 / 无 Stop 记录（失败轮） | K21 |
 | title 安装报快捷方式失败 / 协议键被改 | K22 |
+| 协议／右键菜单注册表的备份、差异与恢复 | K33 |
 | 新实例转交给旧进程 / 重启无效 | K3、K23 |
 | 环境变量"设了但没生效" | K4、K5、K15 |
 | teardown 后配置丢失 / 残留 | K23 |
