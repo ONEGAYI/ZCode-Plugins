@@ -109,6 +109,29 @@ test('注册表差异：REG_QWORD 以十进制字符串交接，相邻大整数�
   }
 });
 
+// PR234-006：键路径与值名用 | 拼接后，(…\a, b|c) 与 (…\a|b, c) 是同一个字符串，却是两个不同的值。
+test('注册表差异：键路径与值名按两个字段匹配，名称里的分隔符不造成身份碰撞', () => {
+  const K_A = 'HKEY_CURRENT_USER\\Software\\Classes\\zcode\\a';
+  const K_A_PIPE_B = 'HKEY_CURRENT_USER\\Software\\Classes\\zcode\\a|b';
+  const both = (first, second) => snap([v(K_A, 'b|c', 'String', first), v(K_A_PIPE_B, 'c', 'String', second)]);
+  const before = both('one', 'two');
+  const onlyFirst = diffSnapshots(before, both('ONE', 'two'));
+  assert.equal(onlyFirst.clean, false);
+  assert.deepEqual(onlyFirst.changed.map(c => [c.key, c.name, c.before.data, c.after.data]), [[K_A, 'b|c', 'one', 'ONE']]);
+  assert.deepEqual(diffSnapshots(before, both('one', 'TWO')).changed.map(c => [c.key, c.name]), [[K_A_PIPE_B, 'c']]);
+  assert.deepEqual(diffSnapshots(before, both('ONE', 'TWO')).summary, { ...SUMMARY_EMPTY, changed: 2 });
+  // 只删掉或只新增其中一条：不能被拼接后相同的另一条顶替。
+  const firstGone = diffSnapshots(before, snap([v(K_A_PIPE_B, 'c', 'String', 'two')]));
+  assert.deepEqual(firstGone.removed.map(x => [x.key, x.name]), [[K_A, 'b|c']]);
+  assert.equal(firstGone.clean, false);
+  const secondAdded = diffSnapshots(snap([v(K_A, 'b|c', 'String', 'one')]), before);
+  assert.deepEqual(secondAdded.added.map(x => [x.key, x.name]), [[K_A_PIPE_B, 'c']]);
+  // 都没变即无差异；键路径与值名仍不区分大小写。
+  assert.equal(diffSnapshots(before, structuredClone(before)).clean, true);
+  const folded = snap([v(K_A.toLowerCase(), 'B|C', 'String', 'one'), v(K_A_PIPE_B.toLowerCase(), 'C', 'String', 'two')]);
+  assert.equal(diffSnapshots(before, folded).clean, true);
+});
+
 test('注册表差异 CLI：零差异退出 0，有差异退出 1 并可写出差异文件', { skip: process.platform !== 'win32' }, () => {
   const cli = join(dirname(fileURLToPath(import.meta.url)), '..', 'local-only', 'registry-diff.mjs');
   const dir = mkdtempSync(join(tmpdir(), 'lo-registry-diff-'));
@@ -294,6 +317,55 @@ test('Windows 注册表往返：REG_QWORD 相邻大整数与 Int64 下界无损�
     assert.equal(readQword('Low'), '-9223372036854775808');
     runScript(['-Out', c, '-Root', sub]);
     assert.equal(diffSnapshots(snapA, readJson(c)).clean, true);
+  } finally {
+    runPs(`Remove-Item -Path 'HKCU:\\${sub}' -Recurse -Force -ErrorAction SilentlyContinue`);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// PR234-006：键 a 的值 b|c 与键 a|b 的值 c 拼接后是同一个字符串。名单只能匹配人工确认的那个二元组，
+// 拼接后相同的另一条不得被写回；默认值的空名与不区分大小写的匹配语义保持不变。
+test('Windows 写回名单：键路径与值名分字段匹配，拼接后相同的另一条不被写回', { skip: process.platform !== 'win32' }, () => {
+  const sub = newSub();
+  const dir = mkdtempSync(join(tmpdir(), 'lo-registry-'));
+  const K_A = `HKEY_CURRENT_USER\\${sub}\\a`;
+  const K_A_PIPE_B = `HKEY_CURRENT_USER\\${sub}\\a|b`;
+  // 键名含 |，建键与改值都走 .NET API，不依赖 PowerShell 注册表 provider 对该字符的处理。
+  const create = (name, values) => `$k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('${sub}\\${name}'); ${values} $k.Close()`;
+  const edit = (name, values) => `$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('${sub}\\${name}', $true); ${values} $k.Close()`;
+  try {
+    runPs([
+      create('a', `$k.SetValue('', 'C:\\App\\a.exe'); $k.SetValue('b|c', 'C:\\App\\one.exe');`),
+      create('a|b', `$k.SetValue('', 'C:\\App\\b.exe'); $k.SetValue('c', 'C:\\App\\two.exe');`),
+    ].join('; '));
+    const a = join(dir, 'a.json');
+    const b = join(dir, 'b.json');
+    const c = join(dir, 'c.json');
+    runScript(['-Out', a, '-Root', sub]);
+    // 模拟四个值都被改动：其中 (a, b|c) 与 (a|b, c) 拼接后相同。
+    runPs([
+      edit('a', `$k.SetValue('', 'C:\\Lab\\a.exe'); $k.SetValue('b|c', 'C:\\Lab\\one.exe');`),
+      edit('a|b', `$k.SetValue('', 'C:\\Lab\\b.exe'); $k.SetValue('c', 'C:\\Lab\\two.exe');`),
+    ].join('; '));
+    runScript(['-Out', b, '-Root', sub]);
+    const diff = diffSnapshots(readJson(a), readJson(b));
+    assert.deepEqual(diff.summary, { ...SUMMARY_EMPTY, changed: 4 });
+    assert.deepEqual(diff.changed.map(x => [x.key, x.name]), [[K_A, ''], [K_A, 'b|c'], [K_A_PIPE_B, ''], [K_A_PIPE_B, 'c']]);
+    const diffPath = join(dir, 'diff.json');
+    const allowPath = join(dir, 'allow.json');
+    writeJson(diffPath, { formatVersion: 1, kind: 'local-only-registry-diff', roots: readJson(a).roots, changed: diff.changed, added: diff.added, removed: diff.removed, incomplete: diff.incomplete });
+    // 人工确认的名单：(a, b|c) 与键 a|b 的默认值（值名为空），键与值名按不区分大小写书写。
+    writeJson(allowPath, { formatVersion: 1, kind: 'local-only-registry-allowlist', entries: [
+      { key: K_A, name: 'b|c' }, { key: K_A_PIPE_B.toUpperCase(), name: '' },
+    ] });
+    const report = runScript(['-Apply', diffPath, '-Allow', allowPath]);
+    assert.equal(report.mode, 'apply');
+    assert.deepEqual(report.applied.map(x => [x.key, x.name]), [[K_A, 'b|c'], [K_A_PIPE_B, '']]);
+    assert.deepEqual(report.notAllowed.map(x => [x.key, x.name]), [[K_A, ''], [K_A_PIPE_B, 'c']]);
+    runScript(['-Out', c, '-Root', sub]);
+    // 剩余的改动只有名单外的两项：拼接后相同的 (a|b, c) 与 (a, 默认值) 都保持改动后的值。
+    assert.deepEqual(diffSnapshots(readJson(a), readJson(c)).changed.map(x => [x.key, x.name, x.after.data]),
+      [[K_A, '', 'C:\\Lab\\a.exe'], [K_A_PIPE_B, 'c', 'C:\\Lab\\two.exe']]);
   } finally {
     runPs(`Remove-Item -Path 'HKCU:\\${sub}' -Recurse -Force -ErrorAction SilentlyContinue`);
     rmSync(dir, { recursive: true, force: true });

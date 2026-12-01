@@ -2,7 +2,7 @@
 # 快照（-Out）：在预先限定的子树内全量导出键、值名（含默认值）、类型与原始数据，不按内容筛选；
 #   -Needle 只在摘要里统计匹配项，用于定位关注项，不影响快照内容，也不作为恢复判据。
 # 写回（-Apply <diff.json>）：全量差异不区分改动归属，所以没有 -Allow <allowlist.json> 时只预览、不写任何值；
-#   带名单时只处理名单内（人工确认属于副本）的"改动"项，写回前核对当前值仍等于事后快照记录，否则跳过并报告；
+#   带名单时只处理名单内（人工确认属于副本，键路径与值名分字段匹配）的"改动"项，写回前核对当前值仍等于事后快照记录，否则跳过并报告；
 #   名单外的改动只报告，新增与删除的值只计数报告，都不自动处理。比较逻辑见 registry-diff.mjs。
 param(
   [string]$Out,
@@ -144,9 +144,17 @@ if ($Apply) {
     if ($allowDoc.formatVersion -ne 1 -or $allowDoc.kind -ne 'local-only-registry-allowlist' -or @($allowDoc.entries).Count -eq 0) {
       throw '名单文件格式不受支持：需要 { formatVersion: 1, kind: local-only-registry-allowlist, entries: [{ key, name }] }'
     }
-    $allowSet = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+    # 键路径与值名是两个独立字段，按"键路径 → 值名集合"两级匹配：两者都合法地可以含有 |，
+    # 拼接后的字符串不能唯一代表原来的二元组。两级都不区分大小写，默认值的值名是空字符串。
+    $allowSet = New-Object 'System.Collections.Generic.Dictionary[string,System.Collections.Generic.HashSet[string]]' ([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in @($allowDoc.entries)) {
-      [void]$allowSet.Add((([string]$entry.key).ToLowerInvariant() + '|' + ([string]$entry.name).ToLowerInvariant()))
+      $entryKey = [string]$entry.key
+      $names = $null
+      if (-not $allowSet.TryGetValue($entryKey, [ref]$names)) {
+        $names = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
+        $allowSet.Add($entryKey, $names)
+      }
+      [void]$names.Add([string]$entry.name)
     }
   }
   $writable = $null -ne $allowSet
@@ -156,8 +164,12 @@ if ($Apply) {
   $notAllowed = New-Object System.Collections.Generic.List[object]
   foreach ($change in @($diff.changed)) {
     $record = [ordered]@{ key = [string]$change.key; name = [string]$change.name }
-    $recordId = $record.key.ToLowerInvariant() + '|' + $record.name.ToLowerInvariant()
-    if ($allowSet -and -not $allowSet.Contains($recordId)) { $record.reason = 'not_in_allowlist'; $notAllowed.Add($record); continue }
+    if ($allowSet) {
+      $allowedNames = $null
+      if (-not ($allowSet.TryGetValue($record.key, [ref]$allowedNames) -and $allowedNames.Contains($record.name))) {
+        $record.reason = 'not_in_allowlist'; $notAllowed.Add($record); continue
+      }
+    }
     $wantedName = ([string]$change.name).ToLowerInvariant()
     $subKey = ([string]$change.key) -replace '^HKEY_CURRENT_USER\\', ''
     $regKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($subKey, $writable)

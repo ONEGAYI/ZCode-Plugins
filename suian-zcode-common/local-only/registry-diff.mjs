@@ -10,7 +10,19 @@ const SNAPSHOT_KIND = 'local-only-registry-snapshot';
 const INT64_MIN = -(2n ** 63n);
 const INT64_MAX = 2n ** 63n - 1n;
 const norm = (text) => String(text).toLowerCase();
-const valueKey = (value) => `${norm(value.key)}|${norm(value.name)}`;
+// 键路径与值名是两个独立字段，都合法地可以含有 |：先按键路径、再按值名两级索引（都不区分大小写，
+// 默认值的值名是空字符串）。拼接后的字符串不能唯一代表原来的二元组：(…\a, b|c) 与 (…\a|b, c) 会撞在一起。
+const indexBy = (values) => {
+  const index = new Map();
+  for (const value of values) {
+    const key = norm(value.key);
+    if (!index.has(key)) index.set(key, new Map());
+    index.get(key).set(norm(value.name), value);
+  }
+  return index;
+};
+const compare = (x, y) => (x < y ? -1 : x > y ? 1 : 0);
+const byKey = (x, y) => compare(norm(x.key), norm(y.key)) || compare(norm(x.name), norm(y.name));
 const entry = (value) => ({ type: value.type, data: value.data });
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 
@@ -48,19 +60,23 @@ export function diffSnapshots(before, after) {
   validateSnapshot(after);
   const rootsOf = (snapshot) => JSON.stringify(snapshot.roots.map((root) => [norm(root.sub), root.depth]));
   if (rootsOf(before) !== rootsOf(after)) throw new Error('快照根不一致：两次快照的限定子树或深度不同，拒绝比较');
-  const beforeIndex = new Map(before.values.map((value) => [valueKey(value), value]));
-  const afterIndex = new Map(after.values.map((value) => [valueKey(value), value]));
+  const beforeIndex = indexBy(before.values);
+  const afterIndex = indexBy(after.values);
   const changed = [];
   const added = [];
   const removed = [];
-  for (const [key, b] of beforeIndex) {
-    const a = afterIndex.get(key);
-    if (!a) { removed.push({ key: b.key, name: b.name, before: entry(b) }); continue; }
-    if (b.type !== a.type || !same(b.data, a.data)) {
-      changed.push({ key: b.key, name: b.name, before: entry(b), after: entry(a) });
+  for (const [key, names] of beforeIndex) {
+    for (const [name, b] of names) {
+      const a = afterIndex.get(key)?.get(name);
+      if (!a) { removed.push({ key: b.key, name: b.name, before: entry(b) }); continue; }
+      if (b.type !== a.type || !same(b.data, a.data)) {
+        changed.push({ key: b.key, name: b.name, before: entry(b), after: entry(a) });
+      }
     }
   }
-  for (const [key, a] of afterIndex) if (!beforeIndex.has(key)) added.push({ key: a.key, name: a.name, after: entry(a) });
+  for (const [key, names] of afterIndex) {
+    for (const [name, a] of names) if (!beforeIndex.get(key)?.has(name)) added.push({ key: a.key, name: a.name, after: entry(a) });
+  }
   // 键的存在性单独比较：没有任何值的空键增删、整个根消失都不会体现在值差异里。
   const beforeKeys = new Set(before.keys.map(norm));
   const afterKeys = new Set(after.keys.map(norm));
@@ -70,7 +86,6 @@ export function diffSnapshots(before, after) {
   const incomplete = [];
   if (!before.complete) incomplete.push({ snapshot: 'before', errors: before.errors });
   if (!after.complete) incomplete.push({ snapshot: 'after', errors: after.errors });
-  const byKey = (x, y) => (valueKey(x) < valueKey(y) ? -1 : valueKey(x) > valueKey(y) ? 1 : 0);
   const summary = {
     changed: changed.length, added: added.length, removed: removed.length, keysAdded: keysAdded.length, keysRemoved: keysRemoved.length,
   };
