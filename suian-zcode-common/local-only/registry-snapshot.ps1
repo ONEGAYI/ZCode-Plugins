@@ -57,17 +57,30 @@ function Read-Value($key, [string]$name) {
   return [ordered]@{ type = $kind.ToString(); data = $data }
 }
 
-function Collect($key, [string]$path, [int]$depth, [int]$maxDepth, $acc) {
-  foreach ($name in $key.GetValueNames()) {
-    $value = Read-Value $key $name
-    $acc.Add([ordered]@{ key = $path; name = $name; type = $value.type; data = $value.data })
+# 采集：键路径进 keys（没有任何值的空键也在内），值进 values。读取失败不再吞掉：记入 errors，并让快照的
+# complete 为 false，这样的快照不能用来宣称"无差异"。达到深度上限而仍有子键的键记入 truncated，
+# 它是两次快照一致的限定范围声明，只记录，不算不完整。
+function Collect($key, [string]$path, [int]$depth, [int]$maxDepth, $state) {
+  $state.keys.Add($path)
+  try {
+    foreach ($name in $key.GetValueNames()) {
+      $value = Read-Value $key $name
+      $state.values.Add([ordered]@{ key = $path; name = $name; type = $value.type; data = $value.data })
+    }
+  } catch { $state.errors.Add([ordered]@{ key = $path; reason = $_.Exception.Message }) }
+  if ($depth -ge $maxDepth) {
+    try { if ($key.SubKeyCount -gt 0) { $state.truncated.Add($path) } } catch { }
+    return
   }
-  if ($depth -ge $maxDepth) { return }
-  foreach ($subName in $key.GetSubKeyNames()) {
+  $subNames = @()
+  try { $subNames = $key.GetSubKeyNames() } catch { $state.errors.Add([ordered]@{ key = $path; reason = $_.Exception.Message }); return }
+  foreach ($subName in $subNames) {
+    $childPath = $path + '\' + $subName
     try {
       $child = $key.OpenSubKey($subName, $false)
-      if ($child) { Collect $child ($path + '\' + $subName) ($depth + 1) $maxDepth $acc; $child.Close() }
-    } catch { }
+      if ($child) { Collect $child $childPath ($depth + 1) $maxDepth $state; $child.Close() }
+      else { $state.errors.Add([ordered]@{ key = $childPath; reason = 'OpenSubKey returned null' }) }
+    } catch { $state.errors.Add([ordered]@{ key = $childPath; reason = $_.Exception.Message }) }
   }
 }
 
@@ -85,19 +98,24 @@ function Json-Compact($value) { return (ConvertTo-Json -InputObject $value -Dept
 
 if ($Out) {
   $roots = Resolve-Roots $Root
-  $values = New-Object System.Collections.Generic.List[object]
+  $state = [ordered]@{
+    keys = (New-Object 'System.Collections.Generic.List[string]'); values = (New-Object System.Collections.Generic.List[object])
+    errors = (New-Object System.Collections.Generic.List[object]); truncated = (New-Object 'System.Collections.Generic.List[string]')
+  }
   $rootInfo = New-Object System.Collections.Generic.List[object]
   foreach ($r in $roots) {
     $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($r.sub, $false)
-    if (-not $key) { $rootInfo.Add([ordered]@{ sub = $r.sub; depth = $r.depth; exists = $false; values = 0 }); continue }
-    $countBefore = $values.Count
-    Collect $key ('HKEY_CURRENT_USER\' + $r.sub) 0 $r.depth $values
+    if (-not $key) { $rootInfo.Add([ordered]@{ sub = $r.sub; depth = $r.depth; exists = $false; values = 0; keys = 0; errors = 0 }); continue }
+    $countBefore = $state.values.Count
+    Collect $key ('HKEY_CURRENT_USER\' + $r.sub) 0 $r.depth $state
     $key.Close()
-    $rootInfo.Add([ordered]@{ sub = $r.sub; depth = $r.depth; exists = $true; values = ($values.Count - $countBefore) })
+    $rootInfo.Add([ordered]@{ sub = $r.sub; depth = $r.depth; exists = $true; values = ($state.values.Count - $countBefore) })
   }
   $snapshot = [ordered]@{
     formatVersion = 1; kind = 'local-only-registry-snapshot'; hive = 'HKCU'
-    takenAt = (Get-Date).ToUniversalTime().ToString('o'); roots = $rootInfo.ToArray(); values = $values.ToArray()
+    takenAt = (Get-Date).ToUniversalTime().ToString('o'); roots = $rootInfo.ToArray()
+    complete = ($state.errors.Count -eq 0); keys = $state.keys.ToArray(); errors = $state.errors.ToArray(); truncated = $state.truncated.ToArray()
+    values = $state.values.ToArray()
   }
   [System.IO.File]::WriteAllText($Out, (ConvertTo-Json -InputObject $snapshot -Depth 6), (New-Object System.Text.UTF8Encoding($false)))
   $needles = [ordered]@{}
@@ -108,13 +126,16 @@ if ($Out) {
     foreach ($item in $snapshot.values) { if ($item.data -is [string] -and $item.data.Contains($term)) { $hits++ } }
     $needles[$term] = $hits
   }
-  [Console]::Out.WriteLine((Json-Compact ([ordered]@{ values = $snapshot.values.Count; roots = $snapshot.roots; needles = $needles })))
+  [Console]::Out.WriteLine((Json-Compact ([ordered]@{ complete = $snapshot.complete; values = $snapshot.values.Count; keys = $snapshot.keys.Count; errors = $snapshot.errors; truncated = $state.truncated.Count; roots = $snapshot.roots; needles = $needles })))
   exit 0
 }
 
 if ($Apply) {
   $diff = Get-Content -LiteralPath $Apply -Raw -Encoding UTF8 | ConvertFrom-Json
   if ($diff.formatVersion -ne 1 -or $diff.kind -ne 'local-only-registry-diff') { throw '差异文件格式不受支持：需要 registry-diff.mjs --out 的产出' }
+  # 任一份快照采集不完整时，"没有出现在改动里"不能说明值未被改动，拒绝写回。
+  $incomplete = @($diff.incomplete | Where-Object { $null -ne $_ })
+  if ($incomplete.Count -gt 0) { throw ('差异基于不完整的快照，拒绝写回（' + (@($incomplete | ForEach-Object { [string]$_.snapshot }) -join ', ') + '）') }
   # 全量差异不区分改动归属：别的程序在两次采集之间更新自己已有的值，也会出现在改动里，且同样能通过
   # "当前值仍等于事后快照"的核对。因此只有人工确认过的名单才能写回；没有名单时只预览，不写任何值。
   $allowSet = $null

@@ -22,11 +22,16 @@ const isQWordText = (data) => {
   return value >= INT64_MIN && value <= INT64_MAX;
 };
 
-// 快照是磁盘外部输入；格式 1 必须显式声明 hive 与限定根。
+// 快照是磁盘外部输入；格式 1 必须显式声明 hive 与限定根，以及采集是否完整、键清单与读取失败列表。
+// 缺少这些字段的快照无法证明采集完整，不能参与比较。
 export function validateSnapshot(snapshot) {
   if (!snapshot || typeof snapshot !== 'object' || snapshot.formatVersion !== 1 || snapshot.kind !== SNAPSHOT_KIND
     || snapshot.hive !== 'HKCU' || !Array.isArray(snapshot.roots) || !Array.isArray(snapshot.values)
+    || typeof snapshot.complete !== 'boolean' || !Array.isArray(snapshot.keys) || !Array.isArray(snapshot.errors) || !Array.isArray(snapshot.truncated)
     || snapshot.roots.some((root) => typeof root?.sub !== 'string' || !Number.isInteger(root.depth))
+    || snapshot.keys.some((key) => typeof key !== 'string')
+    || snapshot.truncated.some((key) => typeof key !== 'string')
+    || snapshot.errors.some((error) => typeof error?.key !== 'string' || typeof error?.reason !== 'string')
     || snapshot.values.some((value) => typeof value?.key !== 'string' || typeof value?.name !== 'string'
       || typeof value?.type !== 'string' || !('data' in value))) {
     throw new Error('快照格式不受支持：需要 registry-snapshot.ps1 -Out 产出的格式 1 快照');
@@ -56,8 +61,19 @@ export function diffSnapshots(before, after) {
     }
   }
   for (const [key, a] of afterIndex) if (!beforeIndex.has(key)) added.push({ key: a.key, name: a.name, after: entry(a) });
+  // 键的存在性单独比较：没有任何值的空键增删、整个根消失都不会体现在值差异里。
+  const beforeKeys = new Set(before.keys.map(norm));
+  const afterKeys = new Set(after.keys.map(norm));
+  const keysAdded = after.keys.filter((key) => !beforeKeys.has(norm(key))).sort();
+  const keysRemoved = before.keys.filter((key) => !afterKeys.has(norm(key))).sort();
+  // 任一份快照采集不完整时，没出现在差异里不能说明没变；注明来源，禁止得出"无差异"。
+  const incomplete = [];
+  if (!before.complete) incomplete.push({ snapshot: 'before', errors: before.errors });
+  if (!after.complete) incomplete.push({ snapshot: 'after', errors: after.errors });
   const byKey = (x, y) => (valueKey(x) < valueKey(y) ? -1 : valueKey(x) > valueKey(y) ? 1 : 0);
-  const summary = { changed: changed.length, added: added.length, removed: removed.length };
+  const summary = {
+    changed: changed.length, added: added.length, removed: removed.length, keysAdded: keysAdded.length, keysRemoved: keysRemoved.length,
+  };
   return {
     formatVersion: 1,
     kind: 'local-only-registry-diff',
@@ -65,8 +81,11 @@ export function diffSnapshots(before, after) {
     changed: changed.sort(byKey),
     added: added.sort(byKey),
     removed: removed.sort(byKey),
+    keysAdded,
+    keysRemoved,
+    incomplete,
     summary,
-    clean: summary.changed + summary.added + summary.removed === 0,
+    clean: incomplete.length === 0 && Object.values(summary).every((count) => count === 0),
   };
 }
 
@@ -84,7 +103,7 @@ export async function main(argv) {
   try { diff = diffSnapshots(await readJson(beforePath), await readJson(afterPath)); }
   catch (error) { console.error(error.message); return 2; }
   if (outPath) await writeFile(outPath, `${JSON.stringify(diff, null, 2)}\n`);
-  console.log(JSON.stringify({ clean: diff.clean, summary: diff.summary, ...(outPath ? { out: resolve(outPath) } : {}) }));
+  console.log(JSON.stringify({ clean: diff.clean, summary: diff.summary, incomplete: diff.incomplete, ...(outPath ? { out: resolve(outPath) } : {}) }));
   return diff.clean ? 0 : 1;
 }
 

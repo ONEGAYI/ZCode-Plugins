@@ -9,7 +9,10 @@ import { diffSnapshots } from '../local-only/registry-diff.mjs';
 
 // K33：注册表快照按限定子树全量导出，比较存在性、类型与原始数据；内容筛选只用于定位，不用于验收。
 const ROOTS = [{ sub: 'Software\\Classes\\zcode', depth: 6 }, { sub: 'Software\\Classes\\Directory\\shell', depth: 5 }];
-const snap = (values) => ({ formatVersion: 1, kind: 'local-only-registry-snapshot', hive: 'HKCU', takenAt: '2026-12-01T00:00:00.000Z', roots: ROOTS, values });
+// 完整快照带 complete、键清单与读取失败列表；键清单默认由值所在键推导，空键通过 extra 追加。
+const snap = (values, extra = {}) => ({ formatVersion: 1, kind: 'local-only-registry-snapshot', hive: 'HKCU', takenAt: '2026-12-01T00:00:00.000Z', roots: ROOTS,
+  complete: true, keys: [...new Set(values.map((x) => x.key))], errors: [], truncated: [], values, ...extra });
+const SUMMARY_EMPTY = { changed: 0, added: 0, removed: 0, keysAdded: 0, keysRemoved: 0 };
 const v = (key, name, type, data) => ({ key, name, type, data });
 const K_MENU = 'HKEY_CURRENT_USER\\Software\\Classes\\Directory\\shell\\ZCode.OpenInZCode';
 const K_CMD = 'HKEY_CURRENT_USER\\Software\\Classes\\zcode\\shell\\open\\command';
@@ -18,7 +21,7 @@ test('注册表差异：两次快照一致即无差异', () => {
   const a = snap([v(K_MENU, 'Icon', 'String', 'D:\\App\\ZCode.exe'), v(K_CMD, '', 'String', '"D:\\App\\ZCode.exe" -- "%1"')]);
   const d = diffSnapshots(a, structuredClone(a));
   assert.equal(d.clean, true);
-  assert.deepEqual(d.summary, { changed: 0, added: 0, removed: 0 });
+  assert.deepEqual(d.summary, SUMMARY_EMPTY);
 });
 
 test('注册表差异：内容筛选会漏掉的两类变化都能检出并归类', () => {
@@ -51,7 +54,34 @@ test('注册表差异：新增、删除与类型变化分别归类，键与值�
   assert.deepEqual(d.removed.map(x => [x.key, x.name]), [[K_MENU, 'MUIVerb']]);
   assert.deepEqual(d.changed.map(c => [c.key, c.name, c.before.type, c.after.type]), [[K_MENU, 'Icon', 'String', 'ExpandString']]);
   assert.equal(d.clean, false);
-  assert.deepEqual(d.summary, { changed: 1, added: 1, removed: 1 });
+  assert.deepEqual(d.summary, { changed: 1, added: 1, removed: 1, keysAdded: 0, keysRemoved: 0 });
+});
+
+test('注册表差异：采集不完整的快照不能宣称无差异，键的存在性也参与比较', () => {
+  const K_EMPTY = 'HKEY_CURRENT_USER\\Software\\Classes\\zcode\\Empty';
+  // PR234-005：同一范围内一个空根由存在变为不存在，只比较限定根与值会得到"零差异"。
+  const present = snap([], { keys: [K_EMPTY] });
+  const missing = diffSnapshots(present, snap([]));
+  assert.equal(missing.clean, false);
+  assert.deepEqual(missing.keysRemoved, [K_EMPTY]);
+  assert.deepEqual(diffSnapshots(snap([]), present).keysAdded, [K_EMPTY]);
+  // 读取失败：标记为不完整并注明来源，即使两边相同也不能无差异。
+  const locked = { key: 'HKEY_CURRENT_USER\\Software\\Classes\\zcode\\Locked', reason: 'Access is denied.' };
+  const partial = snap([], { complete: false, errors: [locked] });
+  const incomplete = diffSnapshots(snap([]), partial);
+  assert.equal(incomplete.clean, false);
+  assert.deepEqual(incomplete.incomplete, [{ snapshot: 'after', errors: [locked] }]);
+  assert.deepEqual(diffSnapshots(partial, snap([])).incomplete, [{ snapshot: 'before', errors: [locked] }]);
+  assert.equal(diffSnapshots(partial, structuredClone(partial)).clean, false);
+  // 深度截断是两次快照一致的限定范围声明，只记录，不算不完整。
+  const deep = snap([], { truncated: [K_EMPTY] });
+  assert.equal(diffSnapshots(deep, structuredClone(deep)).clean, true);
+  // 缺少完整性字段或键清单的快照无法证明采集完整，拒绝比较。
+  for (const field of ['complete', 'keys', 'errors']) {
+    const { [field]: dropped, ...rest } = snap([]);
+    assert.throws(() => diffSnapshots(rest, snap([])), /快照格式/, field);
+  }
+  assert.throws(() => diffSnapshots(snap([], { complete: 'yes' }), snap([])), /快照格式/);
 });
 
 test('注册表差异：快照格式或限定根不一致时拒绝比较', () => {
@@ -111,8 +141,12 @@ const runPs = (command) => {
   assert.equal(r.status, 0, r.stderr || r.stdout);
   return r.stdout.trim();
 };
-const runScript = (args) => {
+const runScriptRaw = (args) => {
   const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, ...args], { encoding: 'utf8' });
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+};
+const runScript = (args) => {
+  const r = runScriptRaw(args);
   assert.equal(r.status, 0, r.stderr || r.stdout);
   return JSON.parse(r.stdout);
 };
@@ -129,6 +163,7 @@ test('Windows 注册表往返：全量快照、差异、写回前核对当前值
       `New-ItemProperty -Path '${key}' -Name 'Dropped' -PropertyType DWord -Value 7 -Force | Out-Null`,
       `New-Item -Path 'HKCU:\\${sub}\\Other\\command' -Force | Out-Null`,
       `Set-Item -Path 'HKCU:\\${sub}\\Other\\command' -Value '"C:\\Other\\app.exe" -- "%1"'`,
+      `New-Item -Path 'HKCU:\\${sub}\\Menu\\Empty' -Force | Out-Null`,
     ].join('; '));
     const a = join(dir, 'a.json');
     const b = join(dir, 'b.json');
@@ -136,6 +171,10 @@ test('Windows 注册表往返：全量快照、差异、写回前核对当前值
     const diffPath = join(dir, 'diff.json');
     const first = runScript(['-Out', a, '-Root', sub]);
     assert.equal(first.values, 4);
+    // 快照自带完整性标记与键清单：没有任何值的空键也在清单里（PR234-005）。
+    assert.equal(first.complete, true);
+    assert.equal(readJson(a).complete, true);
+    assert.ok(readJson(a).keys.some((k) => k.endsWith('Menu\\Empty')));
     // -Needle 只在摘要里计数，用于定位关注项；快照内容不变。回归：循环变量与带类型约束的参数同名时，
     // 循环变量被转回单元素数组，统计字典的键随之变成数组而无法序列化。
     const located = runScript(['-Out', join(dir, 'n.json'), '-Root', sub, '-Needle', 'App\\ZCode.exe']);
@@ -151,11 +190,18 @@ test('Windows 注册表往返：全量快照、差异、写回前核对当前值
       `New-ItemProperty -Path '${key}' -Name 'Added' -PropertyType String -Value 'x' -Force | Out-Null`,
       `Remove-ItemProperty -Path '${key}' -Name 'Dropped'`,
       `Set-Item -Path '${other}' -Value '"C:\\Other\\app.exe" --updated "%1"'`,
+      `Remove-Item -Path 'HKCU:\\${sub}\\Menu\\Empty' -Recurse -Force`,
     ].join('; '));
     assert.equal(runScript(['-Out', b, '-Root', sub]).values, 4);
     const diff = diffSnapshots(readJson(a), readJson(b));
-    assert.deepEqual(diff.summary, { changed: 3, added: 1, removed: 1 });
-    writeJson(diffPath, { formatVersion: 1, kind: 'local-only-registry-diff', roots: readJson(a).roots, changed: diff.changed, added: diff.added, removed: diff.removed });
+    assert.deepEqual(diff.summary, { changed: 3, added: 1, removed: 1, keysAdded: 0, keysRemoved: 1 });
+    assert.deepEqual(diff.keysRemoved.map((k) => k.endsWith('Menu\\Empty')), [true]);
+    assert.deepEqual(diff.incomplete, []);
+    const writeDiff = (path, incomplete = []) => writeJson(path, {
+      formatVersion: 1, kind: 'local-only-registry-diff', roots: readJson(a).roots,
+      changed: diff.changed, added: diff.added, removed: diff.removed, keysRemoved: diff.keysRemoved, incomplete,
+    });
+    writeDiff(diffPath);
     // 写回前 Menu 的当前值又被其它进程改动：跳过，不覆盖。
     runPs(`Set-Item -Path '${key}' -Value '"C:\\Other\\ZCode.exe" -- "%1"'`);
     // 名单：人工确认属于副本的键值；键与值名按不区分大小写匹配。
@@ -188,6 +234,14 @@ test('Windows 注册表往返：全量快照、差异、写回前核对当前值
     assert.equal(runPs(`(Get-Item -Path '${other}').GetValue('')`), '"C:\\Other\\app.exe" --updated "%1"');
     // 当前值回到事后快照记录后才写回；新增与删除的值只报告，不自动处理。
     runPs(`Set-Item -Path '${key}' -Value '"C:\\Lab\\app\\ZCode.exe" --open-workspace "%1"'`);
+    // 基于不完整快照的差异：拒绝写回，退出非零，当前值不变。
+    const partialDiff = join(dir, 'partial-diff.json');
+    writeDiff(partialDiff, [{ snapshot: 'after', errors: [{ key: 'HKEY_CURRENT_USER\\' + sub + '\\Menu\\command', reason: 'Access is denied.' }] }]);
+    const refused = runScriptRaw(['-Apply', partialDiff, '-Allow', allowPath]);
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /不完整/);
+    assert.equal(runPs(`(Get-Item -Path '${key}').GetValue('')`), '"C:\\Lab\\app\\ZCode.exe" --open-workspace "%1"');
+    assert.equal(runPs(`(Get-ItemProperty -Path '${key}').Icon`), 'C:\\App\\ZCode.exe');
     const applied = runScript(['-Apply', diffPath, '-Allow', allowPath]);
     assert.deepEqual(applied.applied.map(x => x.name), ['']);
     assert.equal(applied.reported.added, 1);
@@ -230,7 +284,7 @@ test('Windows 注册表往返：REG_QWORD 相邻大整数与 Int64 下界无损�
     assert.deepEqual(diff.changed.map(x => [x.name, x.before.data, x.after.data]), [['Big', '9007199254740993', '9007199254740992']]);
     const diffPath = join(dir, 'diff.json');
     const allowPath = join(dir, 'allow.json');
-    writeJson(diffPath, { formatVersion: 1, kind: 'local-only-registry-diff', roots: snapA.roots, changed: diff.changed, added: diff.added, removed: diff.removed });
+    writeJson(diffPath, { formatVersion: 1, kind: 'local-only-registry-diff', roots: snapA.roots, changed: diff.changed, added: diff.added, removed: diff.removed, incomplete: diff.incomplete });
     writeJson(allowPath, { formatVersion: 1, kind: 'local-only-registry-allowlist', entries: [{ key: `HKEY_CURRENT_USER\\${sub}\\Num`, name: 'Big' }, { key: `HKEY_CURRENT_USER\\${sub}\\Num`, name: 'Low' }] });
     assert.deepEqual(runScript(['-Apply', diffPath, '-Allow', allowPath]).applied.map(x => x.name), ['Big']);
     // 读回走与工具相同的 .NET 路径：PowerShell 的注册表 provider 把最高位置位的 QWORD 返回成 UInt64（9223372036854775808），
