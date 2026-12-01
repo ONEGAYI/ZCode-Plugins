@@ -138,6 +138,11 @@ test('Windows 注册表往返：全量快照、差异、写回前核对当前值
     writeJson(diffPath, { formatVersion: 1, kind: 'local-only-registry-diff', roots: readJson(a).roots, changed: diff.changed, added: diff.added, removed: diff.removed });
     // 写回前 Menu 的当前值又被其它进程改动：跳过，不覆盖。
     runPs(`Set-Item -Path '${key}' -Value '"C:\\Other\\ZCode.exe" -- "%1"'`);
+    // 名单：人工确认属于副本的键值；键与值名按不区分大小写匹配。
+    const allowPath = join(dir, 'allow.json');
+    writeJson(allowPath, { formatVersion: 1, kind: 'local-only-registry-allowlist', entries: [
+      { key: `HKEY_CURRENT_USER\\${sub}\\Menu\\command`, name: '' }, { key: `HKEY_CURRENT_USER\\${sub}\\MENU\\COMMAND`, name: 'icon' },
+    ] });
     // 不带名单：只预览。列出核对会通过的改动，但不写任何值。
     const preview = runScript(['-Apply', diffPath]);
     assert.equal(preview.mode, 'preview');
@@ -145,11 +150,15 @@ test('Windows 注册表往返：全量快照、差异、写回前核对当前值
     assert.deepEqual(preview.previewed.map(x => [x.key.endsWith('Menu\\command'), x.name]), [[true, 'Icon'], [false, '']]);
     assert.deepEqual(preview.skipped.map(x => x.name), ['']);
     assert.equal(runPs(`(Get-ItemProperty -Path '${key}').Icon`), 'C:\\Icons\\lab.ico');
+    // 当前值与事后快照仅大小写不同（PR234-003）：值数据是严格数据，不能因 PowerShell 字符串比较
+    // 默认忽略大小写就判作"未被改动"；应跳过且当前值保持这次合法编辑。
+    runPs(`Set-ItemProperty -Path '${key}' -Name 'Icon' -Value 'c:\\icons\\LAB.ico'`);
+    const caseOnly = runScript(['-Apply', diffPath, '-Allow', allowPath]);
+    assert.deepEqual(caseOnly.applied, []);
+    assert.deepEqual(caseOnly.skipped.map(x => x.name), ['', 'Icon']);
+    assert.equal(runPs(`(Get-ItemProperty -Path '${key}').Icon`), 'c:\\icons\\LAB.ico');
+    runPs(`Set-ItemProperty -Path '${key}' -Name 'Icon' -Value 'C:\\Icons\\lab.ico'`);
     // 带名单：只写回人工确认属于副本的项；另一个程序的更新即使仍等于事后值也原样保留。
-    const allowPath = join(dir, 'allow.json');
-    writeJson(allowPath, { formatVersion: 1, kind: 'local-only-registry-allowlist', entries: [
-      { key: `HKEY_CURRENT_USER\\${sub}\\Menu\\command`, name: '' }, { key: `HKEY_CURRENT_USER\\${sub}\\MENU\\COMMAND`, name: 'icon' },
-    ] });
     const guarded = runScript(['-Apply', diffPath, '-Allow', allowPath]);
     assert.equal(guarded.mode, 'apply');
     assert.deepEqual(guarded.applied.map(x => x.name), ['Icon']);

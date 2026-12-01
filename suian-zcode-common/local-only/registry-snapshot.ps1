@@ -142,10 +142,12 @@ if ($Apply) {
     foreach ($valueName in $regKey.GetValueNames()) { if ($valueName.ToLowerInvariant() -eq $wantedName) { $actualName = $valueName; break } }
     if ($null -eq $actualName) { $record.reason = 'value_missing'; $skipped.Add($record); $regKey.Close(); continue }
     # 写回前核对：当前值必须仍等于事后快照记录，否则视为被其它进程改过，不覆盖。
+    # 值数据是严格数据，用序数比较：PowerShell 的 -ne 对字符串默认忽略大小写，
+    # 会把只改了大小写的合法编辑判成"未改动"（键与值名才按不区分大小写匹配）。
     $current = Read-Value $regKey $actualName
     $currentJson = Json-Compact ([ordered]@{ type = $current.type; data = $current.data })
     $afterJson = Json-Compact ([ordered]@{ type = [string]$change.after.type; data = $change.after.data })
-    if ($currentJson -ne $afterJson) { $record.reason = 'value_changed_since_snapshot'; $skipped.Add($record); $regKey.Close(); continue }
+    if (-not [string]::Equals($currentJson, $afterJson, [System.StringComparison]::Ordinal)) { $record.reason = 'value_changed_since_snapshot'; $skipped.Add($record); $regKey.Close(); continue }
     if (-not $writable) { $previewed.Add($record); $regKey.Close(); continue }
     $kind = [Microsoft.Win32.RegistryValueKind]([string]$change.before.type)
     $regKey.SetValue($actualName, (Convert-ToRegistryData $kind $change.before.data), $kind)
