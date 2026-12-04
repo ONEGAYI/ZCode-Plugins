@@ -79,13 +79,14 @@ const defaultNotify = ({ dataDir, message }) => notifyOnce({
 // 宿主注入优先定位实际存储根；独立诊断仍允许显式 homeDir 选择默认布局。
 const defaultScan = () => scanSuianPlugins({ pluginsFile: resolveToastPluginsFile(), homeDir: process.env.SUIAN_DEPCHECK_HOME || undefined });
 
-export async function runDepcheckHook({ payload, dataDir, scan = defaultScan, ensureIdentity = ({ dataDir: dir }) => ensureToastIdentity({ dataDir: dir }), notify = defaultNotify, persist = persistLastResult }) {
+export async function runDepcheckHook({ payload, dataDir, platform = process.platform, scan = defaultScan, ensureIdentity = ({ dataDir: dir }) => ensureToastIdentity({ dataDir: dir }), notify = defaultNotify, persist = persistLastResult }) {
   if (!payload || typeof payload !== 'object') return { action: 'ignored_invalid' };
   if (payload.stop_hook_active === true) return { action: 'skipped_stale' };
   const result = await scan();
   if (result.skipped) return { action: 'skipped', reason: result.skipped };
   await persist(dataDir, result);
   if (result.ok) return { action: 'clean' };
+  if (platform !== 'win32') return { action: 'logged_non_windows', issues: result.issues.length, shown: false, toastReason: 'non_windows' };
   const identity = await ensureIdentity({ dataDir });
   const toast = await notify({ dataDir, message: buildToastMessage(result) });
   return { action: 'notified', issues: result.issues.length, identity: identity.action, shown: toast.shown === true, toastReason: toast.reason ?? null };

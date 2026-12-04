@@ -105,6 +105,29 @@ test('通知处于冷却（shown:false）时不视为错误', async t => {
   assert.equal(result.toastReason, 'cooldown');
 });
 
+test('非 Windows 平台发现缺失时只落盘与记日志，不调用 Windows 通知注册', async t => {
+  const world = await buildReleaseWorld(t);
+  await rm(join(world.installPaths['suian-side-editor'], 'cli.mjs'));
+  const dataDir = join(world.root, 'data');
+  let identityCalled = false;
+  let notifyCalled = false;
+  const result = await runDepcheckHook({
+    payload: { session_id: 'sess_x' },
+    dataDir,
+    platform: 'linux',
+    scan: () => scanSuianPlugins({ homeDir: world.homeDir }),
+    ensureIdentity: async () => { identityCalled = true; return { action: 'installed' }; },
+    notify: async () => { notifyCalled = true; return { shown: true }; },
+  });
+  assert.equal(identityCalled, false, '非 Windows 平台不应安装 Windows Toast 身份');
+  assert.equal(notifyCalled, false, '非 Windows 平台不应调用 Windows Toast 通知');
+  assert.equal(result.action, 'logged_non_windows');
+  assert.equal(result.issues, 1);
+  assert.equal(result.shown, false);
+  const persisted = JSON.parse(await readFile(join(dataDir, 'depcheck-last.json'), 'utf8'));
+  assert.equal(persisted.issues[0].code, 'file_missing');
+});
+
 test('Toast 按钮动作对缺失世界复制含修复步骤的提示词并打开工作区', async t => {
   const world = await buildReleaseWorld(t);
   await rm(join(world.installPaths['suian-side-editor'], 'cli.mjs'));

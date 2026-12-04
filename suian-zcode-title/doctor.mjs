@@ -22,10 +22,23 @@ export async function runDoctor({ backend, event, config, pluginRoot = resolvePl
     .filter(hook => hook.type === 'command' && (native || hook.command === command));
   const enabled = userConfig.hooks?.enabled !== false && (!native || userConfig.plugins?.enabled !== false) && hooks.some(hook => hook.enabled !== false);
   const background = hooks.some(hook => hook.enabled !== false && hook.async === true);
-  const snapshot = await backend.read();
-  const view = await backend.models();
+  let sqlite = null;
+  if (typeof backend.checkSqlite === 'function') {
+    try { sqlite = await backend.checkSqlite(); }
+    catch (error) { sqlite = { ok: false, bin: config.sqliteBin ?? 'sqlite3', error: error.message }; }
+  }
+  const sqliteOk = sqlite?.ok !== false;
+  const snapshot = sqliteOk ? await backend.read() : null;
+  let view = null, modelCheckError = null;
+  if (sqliteOk) {
+    view = await backend.models();
+  } else {
+    try { view = await backend.models(); }
+    catch (error) { modelCheckError = { message: error.message, ...(error.reasonCode ? { reasonCode: error.reasonCode } : {}) }; }
+  }
   let reasonCode;
-  if (config.transport === 'source-server') {
+  if (!sqliteOk) reasonCode = 'sqlite_unavailable';
+  else if (config.transport === 'source-server') {
     if (!namingSelectionConfigured(config.selection)) reasonCode = 'naming_selection_missing';
     else if (snapshot.sourceTaskMissing) reasonCode = 'source_task_unindexed';
     else if (namingModelIssue(view, config.selection)) reasonCode = 'naming_model_unavailable';
@@ -33,9 +46,11 @@ export async function runDoctor({ backend, event, config, pluginRoot = resolvePl
   return {
     status: config.enabled !== false && enabled && background && !reasonCode ? 'ready' : 'not_ready',
     ...(reasonCode ? { reasonCode } : {}),
-    sessionId: event.session_id, title: snapshot.title, turnCount: snapshot.turnCount,
-    selectedTurns: snapshot.context.recent_turns.length, configuredModel: config.selection,
-    providerCount: view.providers.length,
+    ...(sqlite ? { sqlite } : {}),
+    ...(modelCheckError ? { modelCheckError } : {}),
+    sessionId: event.session_id, title: snapshot?.title ?? null, turnCount: snapshot?.turnCount ?? null,
+    selectedTurns: snapshot ? snapshot.context.recent_turns.length : null, configuredModel: config.selection,
+    providerCount: view ? view.providers.length : null,
     hook: !hooks.length ? 'not_configured' : enabled ? 'configured' : 'disabled',
     hookDetails: { configFile: hookFile, source: native ? 'plugin' : 'user', enabled, async: background, execution: 'not_verified', ...(native ? { activation: 'not_verified', userConfigFile: configFile } : {}) }
   };

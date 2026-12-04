@@ -1,6 +1,6 @@
 ---
 name: setup
-description: 安装、升级、仅检查、迁移或移除 ZCode 公共运行时；发布包完整性诊断与旧源码安装迁移。
+description: 安装、升级、仅检查、迁移或移除 ZCode 公共运行时（含 Windows 网关与 Linux SSH 远端配套检查）；发布包完整性诊断与旧源码安装迁移。
 ---
 
 # 公共插件安装与升级
@@ -11,7 +11,18 @@ description: 安装、升级、仅检查、迁移或移除 ZCode 公共运行时
 
 ZCode 的启动环境和运行本技能命令的 Shell 都要能从 `PATH` 找到 Node.js 24+；MCP 的宿主回退不覆盖 Hook。使用便携版时可只在启动 ZCode 的进程中设置 `PATH`。若从离线包安装，优先按包根的 AGENTS.md 使用随包 Node，不走下文联网市场更新步骤。
 
-如果当前是在 Linux Source Server 上配置自动命名，只需在远端安装并启用配套 common；网关部署与 Windows 配置不适用。按命名插件的 setup 选择 Source Server 连接。
+## Linux Source Server（SSH 远程项目）
+
+如果在 Linux Source Server 上配置远程项目自动命名，网关部署与 Windows 通知均不适用，按下列顺序核验并交接给命名插件完成闭环，**不得因无需网关而提前宣告配置完成**：
+
+1. 核对远端 `${ZCODE_DATA_BASE_DIR:-$HOME}/.zcode/cli/plugins/installed_plugins.json` 中 `suian-zcode-common` 与 `suian-zcode-title` 已安装，且 `cli/config.json` 中 `plugins.enabled` 与 `hooks.enabled` 未设为 `false`。
+2. 运行发布完整性检查，确认返回 `skipped: null` 且 `ok: true`：
+
+```sh
+node "{{common_root}}/depcheck-hook.mjs" --scan-only --installed-plugins "{{installed_plugins_json}}"
+```
+
+3. 立即读取并执行命名插件 `{{title_root}}/skills/setup/SKILL.md` 的「Linux Source Server」章节，完成 `sqlite3` 检查、`install.mjs --source-server` 初始化、模型选择（`set-model`）以及 `status`/`probe`/`doctor` 终检门禁后，再向用户交付结果。
 
 ## 确认 ZCode 版本
 
@@ -115,7 +126,7 @@ common 0.2.0 起自带原生 Stop 钩子（hooks/hooks.json → depcheck-hook.mj
 | common_not_installed | 业务依赖 common 但清单无条目：安装 common |
 | api_incompatible / version_insufficient | 公共层与业务版本不配套：先更新 common，必要时一并更新业务 |
 
-发现缺失时弹 Windows Toast（同一数据目录 2 小时冷却），按钮点击复制修复提示词并打开 ZCode；提示词的修复步骤就是上表（原生重装/更新），不是 npm。修复后手动复查：
+发现缺失时，在 Windows 弹原生 Toast（同一数据目录 2 小时冷却），按钮点击复制修复提示词并打开 ZCode；非 Windows 平台仅落盘 `depcheck-last.json` 与日志（`logged_non_windows`），不注册或弹出 Windows 通知。提示词的修复步骤就是上表（原生重装/更新），不是 npm。修复后手动复查：
 
 ```powershell
 node "{{common_root}}/depcheck-hook.mjs" --scan-only --installed-plugins "{{installed_plugins_json}}"

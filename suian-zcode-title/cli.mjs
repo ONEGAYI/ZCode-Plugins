@@ -5,7 +5,7 @@ import {promisify} from "node:util";
 import {homedir} from "node:os";
 import {resolve,dirname,join} from "node:path";
 import {randomUUID} from "node:crypto";
-import {createBackend} from "./backend.mjs";
+import {createBackend,namingModelIssue,namingSelectionConfigured} from "./backend.mjs";
 import {runNaming} from "./naming.mjs";
 import {snapshotLimits} from "./history.mjs";
 import {deployNamingPrompt,requirePromptRecoveryToast} from "./prompt-deploy.mjs";
@@ -17,13 +17,13 @@ import {runDoctor} from "./doctor.mjs";
 
 const args=process.argv.slice(2);
 if(args.includes("--help")||!args.length) {
-   console.log("用法：node cli.mjs run [--apply] [--config 文件]\n      node cli.mjs doctor|models|probe|status|enable|disable|auth|unauth [--config 文件]\n      node cli.mjs lock|unlock|policy [--config 文件]（固定/解除固定/查询会话标题策略；先校验目标会话存在）\nstdin JSON：session_id、workspace_path（或 cwd）、可选 user_message_id。\n默认通过公共网关；远端原生安装用 transport: source-server 直连同机 Source Server。auth / unauth 只管理旧凭据。\n网关类失败弹原生 Toast（2 小时冷却），设 OIL_ZCODE_TITLE_DISABLE_TOAST=1 静音。");
+   console.log("用法：node cli.mjs run [--apply] [--config 文件]\n      node cli.mjs doctor|models|probe|status|enable|disable|set-model|auth|unauth [--config 文件]\n      node cli.mjs lock|unlock|policy [--config 文件]（固定/解除固定/查询会话标题策略；先校验目标会话存在）\nstdin JSON：session_id、workspace_path（或 cwd）、可选 user_message_id；set-model 另需 selection（可选 enable）。\n默认通过公共网关；远端原生安装用 transport: source-server 直连同机 Source Server。auth / unauth 只管理旧凭据。\n网关类失败弹原生 Toast（2 小时冷却），设 OIL_ZCODE_TITLE_DISABLE_TOAST=1 静音。");
 } else {
   let backend,lease,leasePath,dataDir,command,event,sourceServer=false;
   const startedAt=Date.now();
   try {
     command=args[0];
-    if(!["run","doctor","models","probe","status","enable","disable","auth","unauth","lock","unlock","policy"].includes(command))throw new Error("未知命令");
+    if(!["run","doctor","models","probe","status","enable","disable","set-model","auth","unauth","lock","unlock","policy"].includes(command))throw new Error("未知命令");
     let configPath,apply=false,commonRootArg=null,installedPluginsArg=null;
     for(let i=1;i<args.length;i++) {
       if(args[i]==="--apply"&&command==="run")apply=true;
@@ -36,7 +36,15 @@ if(args.includes("--help")||!args.length) {
     try {event=JSON.parse(raw);} catch {throw new Error("事件 JSON 格式无效");} raw="";
     if(!event||typeof event!=="object"||Array.isArray(event))throw new Error("stdin 必须为会话事件对象");
     let supplied={};
-    if(configPath) {const configText=await readFile(configPath,"utf8");try {supplied=JSON.parse(configText);} catch {throw new Error("配置 JSON 格式无效");}}
+    if(configPath) {
+      let configText;
+      try {configText=await readFile(configPath,"utf8");}
+      catch(error) {
+        if(error.code==="ENOENT")throw Object.assign(new Error(`尚未初始化或配置文件不存在：${configPath}`),{reasonCode:"not_configured"});
+        throw error;
+      }
+      try {supplied=JSON.parse(configText);} catch {throw new Error("配置 JSON 格式无效");}
+    }
     if(!supplied||typeof supplied!=="object"||Array.isArray(supplied))throw new Error("配置 JSON 必须为对象");
     const transport=supplied.transport===undefined?"gateway":supplied.transport;
     if(!["gateway","source-server"].includes(transport))throw new Error("transport 应为 gateway 或 source-server");
@@ -133,6 +141,22 @@ if(args.includes("--help")||!args.length) {
         await writeFile(temporary,JSON.stringify(current,null,2)+"\n","utf8");
         await rename(temporary,configPath);
         result={status:command==="enable"?"enabled_writing":"disabled_writing",enabled:current.enabled};
+      } else if(command==="set-model") {
+        if(!configPath)throw new Error("set-model 需要 --config 指定配置文件");
+        if(!namingSelectionConfigured(event.selection))throw Object.assign(new Error("set-model 需要 stdin.selection 包含 providerId、modelId 与 options.reasoningLevel"),{reasonCode:"naming_selection_missing"});
+        if(event.enable!==undefined&&typeof event.enable!=="boolean")throw new Error("stdin.enable 若提供则必须为布尔值");
+        const view=await backend.models();
+        const issue=namingModelIssue(view,event.selection);
+        if(issue)throw Object.assign(new Error(issue),{stage:"model_selection",reasonCode:"naming_model_unavailable"});
+        const current=JSON.parse(await readFile(configPath,"utf8"));
+        const nextSelection={providerId:event.selection.providerId,modelId:event.selection.modelId,options:{...event.selection.options,reasoningLevel:event.selection.options.reasoningLevel}};
+        current.selection=nextSelection;
+        if(event.enable!==undefined)current.enabled=event.enable;
+        const temporary=configPath+".tmp-"+randomUUID();
+        await writeFile(temporary,JSON.stringify(current,null,2)+"\n","utf8");
+        await rename(temporary,configPath);
+        const verified=JSON.parse(await readFile(configPath,"utf8"));
+        result={status:"model_configured",enabled:verified.enabled!==false,selection:verified.selection};
       } else if(command==="probe") {
         if(sourceServer) {
           try {
