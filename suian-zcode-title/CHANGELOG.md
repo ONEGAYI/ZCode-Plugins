@@ -1,5 +1,25 @@
 # 更新记录
 
+## [0.5.1] - 2026-12-04
+
+强化 Linux SSH 远程项目的自动命名初始化门禁与诊断降级，避免因缺依赖或未初始化导致的静默失效，同时保留既有主动暂停状态。
+
+### Bug 修复
+
+**SQLite 缺失与未配置诊断降级（[#239](https://github.com/ONEGAYI/ZCode-Plugins/pull/239)）**
+
+- `doctor` 在读取数据库前先校验 `sqlite3 -readonly -json` 能力；不可用时不再抛出 `ENOENT` 中断，而是继续完成 Hook 与宿主模型目录静态检查，并返回结构化 `reasonCode: "sqlite_unavailable"`。
+- `status` 与 `doctor` 传入不存在的 `--config` 文件时，显式返回 `reasonCode: "not_configured"`，不再静默创建回退数据目录。
+
+### 其他改进
+
+**SSH 远端配置闭环与选模命令（[#239](https://github.com/ONEGAYI/ZCode-Plugins/pull/239)）**
+
+- `cli.mjs` 新增 `set-model` 子命令，向运行中宿主核验模型与思考档位后原子写入配置，并保留既有 `enabled` 等配置字段。
+- 重构 `setup`、`configuration`、`debug` 与 `paths.md`：补全远端无 `zcode` CLI 时的清单定位方式、`stdin` 参数约定与四步阻断式终检门禁，并区分首次安装启用与保留既有主动暂停状态。
+
+> **验证范围**：本机 Windows 契约测试、回环 Source Server 模拟验证与 Linux 云机定向复验通过；已在隔离数据根经 `zcode.cjs` 从离线包完成安装，并核验发布入口 `status`（`not_configured`）、`install --check-only` 及 `doctor`（`sqlite_unavailable` 降级）。安装 `sqlite3` 后的真实 Linux SSH 远端宿主与新会话自动命名待真机验收。
+
 ## [0.5.0] - 2026-11-25
 
 ZCode Desktop 通过 SSH 打开的 Linux Source Server 项目，现在也能在会话回复结束后自动命名。
@@ -100,6 +120,7 @@ ZCode 3.18 原生工作树会话在回复完成后也能自动命名。
 > **验证范围**：历史裁剪契约已验证，真实手机普通会话已完成命名验证；真实手机回退后继续输入的完整场景仍待验收。模型目录可用但运行时请求失败的情况沿用已有网关错误分类。
 
 <!-- 变更链接 -->
+[0.5.1]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.25...plugins-2026.12.04
 [0.5.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.20...plugins-2026.11.25
 [0.4.4]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.12.1...plugins-2026.11.20
 [0.4.3]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.12...plugins-2026.11.12.1

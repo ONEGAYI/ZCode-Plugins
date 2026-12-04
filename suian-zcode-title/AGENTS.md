@@ -37,6 +37,7 @@ node .\cli.mjs status --config .\config.local.json      # 配置、Toast 资产�
 node .\cli.mjs run    --config .\config.local.json      # 只生成候选
 node .\cli.mjs run --apply --config .\config.local.json # 经官方接口写入
 node .\cli.mjs disable --config .\config.local.json     # 暂停；enable 恢复
+node .\cli.mjs set-model --config .\config.local.json   # 校验宿主目录并原子写入 selection（可选 enable）
 node .\cli.mjs lock   --config .\config.local.json      # 固定目标会话标题（命名插件不再自动改名）
 node .\cli.mjs unlock --config .\config.local.json      # 解除固定，恢复滚动命名
 node .\cli.mjs policy --config .\config.local.json      # 只读查询目标会话标题策略
@@ -71,7 +72,7 @@ node .\cli.mjs policy --config .\config.local.json      # 只读查询目标会�
 
 | 文件 | 职责 |
 | --- | --- |
-| cli.mjs | 命令入口：stdin 事件、配置、共享锁、结果与日志；status/enable/disable/auth/unauth/lock/unlock/policy |
+| cli.mjs | 命令入口：stdin 事件、配置、共享锁、结果与日志；status/enable/disable/set-model/auth/unauth/lock/unlock/policy |
 | hook.mjs | Stop 派发：续跑保护、会话元数据、8 秒延迟、同目录后台 worker；原生 UserPromptSubmit 在 Linux 远端发出配置提醒指令 |
 | naming.mjs | 命名决策、去重、手动锁定保护、写前写后复核 |
 | backend.mjs | 只读双库与原 Host 服务适配 |
