@@ -18,7 +18,7 @@
 - `cli.mjs` 新增 `set-model` 子命令，向运行中宿主核验模型与思考档位后原子写入配置，并保留既有 `enabled` 等配置字段。
 - 重构 `setup`、`configuration`、`debug` 与 `paths.md`：补全远端无 `zcode` CLI 时的清单定位方式、`stdin` 参数约定与四步阻断式终检门禁，并区分首次安装启用与保留既有主动暂停状态。
 
-> **验证范围**：本机 Windows 契约测试与回环 Source Server 模拟验证通过，Linux 云机定向复验通过；安装 `sqlite3` 后的真实 Linux SSH 远端宿主与新会话自动命名待真机验收。
+> **验证范围**：本机 Windows 契约测试、回环 Source Server 模拟验证与 Linux 云机定向复验通过；已在隔离数据根经 `zcode.cjs` 从离线包完成安装，并核验发布入口 `status`（`not_configured`）、`install --check-only` 及 `doctor`（`sqlite_unavailable` 降级）。安装 `sqlite3` 后的真实 Linux SSH 远端宿主与新会话自动命名待真机验收。
 
 ## [0.5.0] - 2026-11-25
 

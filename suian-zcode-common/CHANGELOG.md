@@ -12,7 +12,7 @@
 
 - `setup` 技能补齐 Linux Source Server 远端检查与交接流程：核对插件安装与全局启用状态、执行 `depcheck-hook.mjs --scan-only`，并引导衔接命名插件完成配置与终检门禁（[#239](https://github.com/ONEGAYI/ZCode-Plugins/pull/239)）。
 
-> **验证范围**：Windows 通知分支（`win32`）与非 Windows 跳过分支（`linux`）均已在契约测试中显式覆盖，跨平台复审通过；真实 Linux SSH 远端环境与 Windows 弹窗表现待真机验收。
+> **验证范围**：Windows 通知分支（`win32`）与非 Windows 跳过分支（`linux`）均已在契约测试中显式覆盖；已通过随包 `zcode.cjs` 隔离数据根离线包安装与 `depcheck-hook --scan-only` 验收（4 插件齐全、`ok: true`）。真实 Linux SSH 远端环境与 Windows 弹窗表现待真机验收。
 
 ## [0.11.1] - 2026-12-01
 

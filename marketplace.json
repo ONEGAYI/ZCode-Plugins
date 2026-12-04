@@ -8,8 +8,8 @@
       "source": {
         "source": "url",
         "type": "zip",
-        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.12.01/suian-zcode-common-0.11.1.zip",
-        "sha256": "bae646dfdf88b647a2e38e515f15fbb67d76f081524f376ab4bb9b8ecfe41af6",
+        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.12.04/suian-zcode-common-0.11.2.zip",
+        "sha256": "a19808e4adc71b8422fe40cff721d7bfd9489df116dcc9b340227f7122a66dce",
         "stripRoot": false
       },
       "description": "ZCode 插件共用的网关、监听、官方 V4 协议、通知、初始化与依赖完整性检查能力"
@@ -21,8 +21,8 @@
       "source": {
         "source": "url",
         "type": "zip",
-        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.11.25/suian-zcode-title-0.5.0.zip",
-        "sha256": "a4e36c88b586e9659c21448161797d7801b44bca751763cf2c30adf874fb5d9c",
+        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.12.04/suian-zcode-title-0.5.1.zip",
+        "sha256": "ce9afd27b0f2f452f482c74cbb4535c908a9de7f9de48630fd6cf6813c607c5c",
         "stripRoot": false
       },
       "description": "会话 Stop 后自动命名、模型配置与标题保护",
