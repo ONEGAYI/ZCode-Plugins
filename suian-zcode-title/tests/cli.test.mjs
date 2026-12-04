@@ -372,3 +372,104 @@ test("run 双库标题不一致时以 index_title_mismatch 显式失败，不弹
   } finally {rmSync(root,{recursive:true});}
 });
 
+test("status 与 doctor 传入不存在的 --config 时返回 reasonCode: not_configured",()=>{
+  const root=mkdtempSync(join(tmpdir(),"z-title-no-config-")),missing=join(root,"absent","config.json");
+  try {
+    for(const command of ["status","doctor"]) {
+      const run=spawnSync(process.execPath,[cli,command,"--config",missing],{encoding:"utf8",input:JSON.stringify({session_id:"sess_fixture"}),windowsHide:true});
+      assert.equal(run.status,1);
+      const parsed=JSON.parse(run.stdout);
+      assert.equal(parsed.status,"failed");
+      assert.equal(parsed.reasonCode,"not_configured");
+      assert.match(parsed.error,/尚未初始化|不存在/);
+    }
+    assert.equal(existsSync(join(root,"absent")),false,"配置文件缺失时不得建数据目录");
+  } finally {rmSync(root,{recursive:true});}
+});
+
+test("doctor CLI 在 sqliteBin 缺失时仍输出结构化诊断而非直接崩溃",()=>{
+  const root=mkdtempSync(join(tmpdir(),"z-title-cli-sqlite-doctor-")),config=join(root,"config.json");
+  const missingSqlite=join(root,"missing-sqlite3");
+  try {
+    writeFileSync(config,JSON.stringify({
+      dataDir:join(root,"state"),
+      transport:"source-server",
+      sqliteBin:missingSqlite,
+      gatewayConfigPath:join(root,"missing-gateway.json"),
+    }));
+    const run=spawnSync(process.execPath,[cli,"doctor","--config",config],{
+      encoding:"utf8",
+      input:JSON.stringify({session_id:"sess_fixture"}),
+      windowsHide:true,
+      env:{...process.env,ZCODE_DATA_BASE_DIR:root},
+    });
+    assert.equal(run.status,0,run.stderr);
+    const parsed=JSON.parse(run.stdout);
+    assert.equal(parsed.status,"not_ready");
+    assert.equal(parsed.reasonCode,"sqlite_unavailable");
+    assert.equal(parsed.sqlite.ok,false);
+    assert.equal(parsed.sqlite.bin,missingSqlite);
+    assert.equal(parsed.modelCheckError.reasonCode,"source_server_not_ready");
+  } finally {rmSync(root,{recursive:true});}
+});
+
+test("set-model 校验宿主真实模型目录后原子写入并保留既有配置，不可用模型拒绝写入",async t=>{
+  const root=mkdtempSync(join(tmpdir(),"z-title-set-model-")),config=join(root,"config.json"),dataDir=join(root,"state");
+  t.after(()=>rmSync(root,{recursive:true}));
+  const runDir=join(root,".zcode","server","run");
+  mkdirSync(runDir,{recursive:true});
+  const {randomUUID}=await import("node:crypto");
+  const {VSBuffer}=await import("../../suian-zcode-common/vendor/buffer.js");
+  const {BufferReader,BufferWriter,deserialize,serialize}=await import("../../suian-zcode-common/vendor/serialization.js");
+  const server=new WebSocketServer({host:"127.0.0.1",port:0});
+  t.after(()=>{for(const socket of server.clients)socket.terminate();server.close();});
+  await once(server,"listening");
+  const port=server.address().port,token=randomUUID();
+  writeFileSync(join(runDir,"status.json"),JSON.stringify({state:"ready",host:"127.0.0.1",port}));
+  writeFileSync(join(runDir,"ingress-token"),token);
+  const view={providers:[{providerId:"zai",models:[{modelId:"glm-4.5-air",config:{optionSpecs:{reasoningLevel:{values:["low","high"]}}}}]}]};
+  const send=(socket,header,value)=>{
+    const writer=new BufferWriter();serialize(writer,header);serialize(writer,value);
+    const body=writer.buffer.buffer,frame=Buffer.alloc(13);frame[0]=1;frame.writeUInt32BE(body.length,9);
+    socket.send(frame);socket.send(body);
+  };
+  server.on("connection",socket=>{
+    send(socket,[200]);
+    socket.on("message",frame=>{
+      const reader=new BufferReader(VSBuffer.wrap(frame.subarray(13)));
+      const [,id,channel,method]=deserialize(reader);
+      if(channel==="model-selection"&&method==="getView")send(socket,[201,id],view);
+    });
+  });
+  const initial={registration:"native",transport:"source-server",dataDir,enabled:false,installedPluginsPath:join(root,"installed_plugins.json")};
+  writeFileSync(config,JSON.stringify(initial,null,2));
+  const invoke=async payload=>{
+    const child=spawn(process.execPath,[cli,"set-model","--config",config],{windowsHide:true,stdio:["pipe","pipe","pipe"],env:{...process.env,ZCODE_DATA_BASE_DIR:root}});
+    let stdout="",stderr="";
+    child.stdout.on("data",bytes=>stdout+=bytes);child.stderr.on("data",bytes=>stderr+=bytes);
+    child.stdin.end(JSON.stringify(payload));
+    const [status]=await once(child,"close");
+    return {status,stdout,stderr};
+  };
+  const bad=await invoke({session_id:"sess_fixture",selection:{providerId:"zai",modelId:"missing-model",options:{reasoningLevel:"low"}},enable:true});
+  assert.equal(bad.status,1);
+  assert.equal(JSON.parse(bad.stdout).reasonCode,"naming_model_unavailable");
+  assert.deepEqual(JSON.parse(readFileSync(config,"utf8")),initial,"不可用模型绝不能修改配置文件");
+  const keepPaused=await invoke({session_id:"sess_fixture",selection:{providerId:"zai",modelId:"glm-4.5-air",options:{reasoningLevel:"low"}}});
+  assert.equal(keepPaused.status,0,keepPaused.stdout+keepPaused.stderr);
+  assert.equal(JSON.parse(keepPaused.stdout).enabled,false,"省略 enable 时必须保留既有主动暂停状态");
+  assert.equal(JSON.parse(readFileSync(config,"utf8")).enabled,false);
+  assert.deepEqual(JSON.parse(readFileSync(config,"utf8")).selection,{providerId:"zai",modelId:"glm-4.5-air",options:{reasoningLevel:"low"}});
+  const ok=await invoke({session_id:"sess_fixture",selection:{providerId:"zai",modelId:"glm-4.5-air",options:{reasoningLevel:"high"}},enable:true});
+  assert.equal(ok.status,0,ok.stdout+ok.stderr);
+  const parsed=JSON.parse(ok.stdout);
+  assert.equal(parsed.status,"model_configured");
+  assert.equal(parsed.enabled,true);
+  const saved=JSON.parse(readFileSync(config,"utf8"));
+  assert.equal(saved.registration,"native");
+  assert.equal(saved.transport,"source-server");
+  assert.equal(saved.dataDir,dataDir);
+  assert.equal(saved.enabled,true);
+  assert.deepEqual(saved.selection,{providerId:"zai",modelId:"glm-4.5-air",options:{reasoningLevel:"high"}});
+});
+

@@ -1,25 +1,45 @@
 ---
 name: setup
-description: 初始化、升级或卸载 ZCode 自动命名，配置外置数据并迁移旧全局 Stop Hook。
+description: 初始化、升级或卸载 ZCode 自动命名（含 Windows 桌面网关与 Linux SSH 远端 Source Server），核验依赖与端到端就绪状态并迁移旧全局 Stop Hook。
 ---
 
 # 自动命名安装与迁移
 
 原生根为 `${ZCODE_SKILL_DIR}/../..`；源码模式沿用已确定的根。先读[路径与数据](../paths.md)。
 
-## Linux Source Server
+## Linux Source Server（SSH 远程项目）
 
-如果 ZCode Desktop 打开的是运行在 Linux Source Server 上的远程项目，在**远端**核对 title 和配套 common 的原生安装记录与启用状态。确保 Stop Hook 能在远端 PATH 找到 Node.js 24+ 和支持 `-readonly -json` 的 sqlite3。不要在远端配置桌面网关或 Windows 通知。
+在运行远程会话的 **Linux 远端**依次执行下面 4 步。仅部署 `transport: "source-server"`，保持无桌面网关与无 Windows 通知。**前一步未拿到明确通过回执前，严禁进入下一步或汇报配置完成。**
 
-用以下命令检查依赖，再去掉 `--check-only` 初始化；命令从实际的远端安装记录取路径：
+1. **安装与依赖硬检查**（任一项失败即阻断并明确告知用户缺失项）：
+   - 按[路径与数据](../paths.md)定位远端 `installed_plugins.json`、`command_dir`、`data_path`、`state_dir` 与 `common_root`，确认 `suian-zcode-common` 与 `suian-zcode-title` 已安装且宿主配置中 `plugins.enabled`、`hooks.enabled` 未设为 `false`。
+   - 按公共 `setup` 技能（`{{common_root}}/skills/setup/SKILL.md`）对远端清单执行只读发布完整性检查（`depcheck-hook.mjs --scan-only --installed-plugins {{installed_plugins_json}}`），确认输出 `skipped: null` 且 `ok: true`。
+   - 检查远端运行时：`node -v` 须为 Node.js 24+；执行 `sqlite3 -readonly -json :memory: "SELECT 1;"`（或用户指定的 `SQLITE_BIN` / `sqliteBin`）。**若 `sqlite3` 缺失或不支持 `-readonly -json`，立即停止**：提示用户安装（如 `sudo apt install sqlite3`）或提供可用路径，待其就绪后再继续；严禁手工创建空 `config.json` 绕过检查。
+2. **执行初始化并复读配置文件**：
 
-```sh
-node "{{command_dir}}/install.mjs" "{{state_dir}}" --native-plugin --source-server --config "{{data_path}}/config.json" --installed-plugins "{{installed_plugins_json}}" --check-only
-```
+   ```sh
+   node "{{command_dir}}/install.mjs" "{{state_dir}}" --native-plugin --source-server --config "{{data_path}}/config.json" --installed-plugins "{{installed_plugins_json}}" --check-only
+   node "{{command_dir}}/install.mjs" "{{state_dir}}" --native-plugin --source-server --config "{{data_path}}/config.json" --installed-plugins "{{installed_plugins_json}}"
+   ```
 
-首次未选模型时不派发命名任务。原生插件启用后，新会话里的 Agent 会收到在当前回复末尾附上配置提示的指令，提醒无需另配；主动暂停不提醒。
+   完成判据：两条命令均返回 `"ok": true`；复读 `{{data_path}}/config.json` 确认文件真实存在且包含 `registration: "native"`、`transport: "source-server"`、`dataDir` 与 `installedPluginsPath`，并记录当前 `enabled` 状态（`enabled: false` 表示此前已主动暂停）。
 
-初始化写入 `transport: "source-server"`，保留已有启停状态与模型选择。用 `models` 核对远端模型、用 `probe` 检查 Source Server 直连，再按 [configuration](../configuration/SKILL.md) 启用。新建一个远程项目会话，完成一轮，核对 `hook.log.jsonl` 的 `dispatched`、`runner.log.jsonl` 的 `renamed` 或 `kept`，以及 Desktop 的标题。卸载使用宿主的原生插件卸载。
+3. **探活 Source Server 并选定模型**：
+   - 运行 `probe` 确认直连就绪（`"status": "probe_ok"`）：
+
+     ```sh
+     printf '{"session_id":"sess_probe"}\n' | node "{{command_dir}}/cli.mjs" probe --config "{{data_path}}/config.json" --installed-plugins "{{installed_plugins_json}}"
+     ```
+
+     若返回 `source_server_not_ready` 或 `source_server_auth_unavailable`，按 [debug](../debug/SKILL.md) 核对同用户的 Source Server 状态后重试。
+   - 按 [configuration](../configuration/SKILL.md) 用 `models` 获取远端真实模型列表，交用户选定后通过 `cli.mjs set-model` 写入 `selection`（**首次安装或用户明确要求恢复时传 `"enable": true`；若现有配置为 `enabled: false` 且用户未要求恢复，必须省略 `enable` 以保持暂停**）。首次未选模型时保持不派发命名任务；原生插件启用后，新会话会在回复末尾收到配置提醒指令（主动暂停除外）。
+4. **终检门禁**（全部核验并报告实际回执，方可宣称完成）：
+   - 执行 `status`：确认 `transport: "source-server"`、`selection` 三字段完整，且 `enabled` 与上一步预期一致（首次/恢复为 `true`，主动暂停仍为 `false`）。
+   - 再次执行 `probe`：确认 `probe_ok`。
+   - 执行 `doctor`（stdin 传入远端已索引真实会话的 `session_id` 与 `workspace_path`）：
+     - **预期为启用状态时**：要求 `status: "ready"`、`hook: "configured"`、`providerCount > 0`、`reasonCode` 为空；若仅因当前会话早于插件安装或尚未写入任务索引而报 `reasonCode: "source_task_unindexed"`，且 `hook: "configured"`、`providerCount > 0`，须向用户如实报告**“静态配置与依赖已就绪，实测触发待验证”**，切勿把带报错的结果写成已生效。
+     - **保持主动暂停（`enabled: false`）时**：验证 `hook: "configured"`、`providerCount > 0`、`sqlite.ok !== false` 且无 `reasonCode`（因主动暂停 `doctor` 预期返回 `status: "not_ready"`），向用户汇报**“配置有效、仍保持暂停”**，不强制启用。
+   - 告知用户（非暂停状态）：**Hook 在会话创建时快照，必须新开一个远程会话**完成一轮对话后，核对 `{{state_dir}}/hook.log.jsonl` 的 `dispatched`、`runner.log.jsonl` 的 `renamed`/`kept`，以及 Desktop 标题。卸载使用宿主的原生插件卸载。
 
 ## Windows 桌面网关
 

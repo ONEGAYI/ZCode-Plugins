@@ -17,6 +17,8 @@ Linux 远端的本轮提示走 `UserPromptSubmit`：查 `hook.log.jsonl` 中此�
 
 | 现象或 reasonCode | 排查方向 |
 | --- | --- |
+| not_configured | 外置 `config.json` 尚未初始化或传错 `--config`；先按 [setup](../setup/SKILL.md) 初始化（`install.mjs`）再复测，勿手建空文件 |
+| sqlite_unavailable | 本机缺 `sqlite3` 或不支持 `-readonly -json`；安装 `sqlite3` 或配置 `sqliteBin` / `SQLITE_BIN` 后重跑 `install.mjs` 与 `doctor` |
 | common 定位失败（anchor_missing / common_not_installed / api_incompatible）| 按失败阶段处理：未安装原生 common 先重装；已安装则核对 ZCODE_PLUGIN_DATA 或 --installed-plugins 路径；源码调试用 --common-root 指向 common 构建产物目录。不重建 node_modules 链接、不复制公共模块 |
 | gateway_not_configured / invalid_config | 公共配置缺失或无效，不回显完整文件 |
 | gateway_upgrade_required | 文件已新、进程仍旧，按公共 setup 安全重载 |

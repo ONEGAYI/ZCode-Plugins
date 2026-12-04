@@ -11,7 +11,13 @@ stdin 传目标会话，执行 `node "{{command_dir}}/cli.mjs" models --config "
 
 首次安装由用户选择；已明确指定时核验后沿用。升级保留已有组合，只有用户要求更换或原组合不可用时询问。取不到清单时报告原因并保持首次安装暂停，不用示例 selection 代替用户选择。
 
-把真实组合写入 selection：`{"providerId":"...","modelId":"...","options":{"reasoningLevel":"..."}}`。复读并核对清单；首次选择与核验完成后才设 enabled:true。已暂停的旧安装继续暂停，除非用户要求恢复。
+把真实组合写入 `selection` 并启用；推荐使用 `set-model` 原子校验并写入（自动向宿主 `models` 核验模型与档位存在且保留其余字段，无效组合直接拒绝写入）：
+
+```sh
+printf '{"session_id":"sess_probe","selection":{"providerId":"...","modelId":"...","options":{"reasoningLevel":"..."}},"enable":true}\n' | node "{{command_dir}}/cli.mjs" set-model --config "{{config_path}}" --installed-plugins "{{installed_plugins_json}}"
+```
+
+已暂停的旧安装省略 `enable` 或传 `"enable":false` 以保持暂停，除非用户要求恢复。写完后复读 `{{config_path}}` 并执行 `status` 核对 `enabled` 与 `selection`。
 
 按需修改 sqliteBin、timeoutMs、maxOutputTokens 或 gatewayConfigPath；超时允许 1000–300000 毫秒。公共目录非默认时 gatewayConfigPath 指向实际网关配置；保留有效自定义数据库与数据目录，不复制 control_token。
 
@@ -27,4 +33,4 @@ stdin 传目标会话，执行 `node "{{command_dir}}/cli.mjs" models --config "
 
 `installedPluginsPath` 是安装清单路径，不是 common 缓存目录；无宿主环境时供 CLI 定位公共插件。更换宿主存储根后，按 setup 使用新的 `--installed-plugins` 重跑安装，外置配置与 Toast 身份的 `pluginsFile` 才会同步更新。按钮点击不读取当前会话环境，也不从旧缓存补代码；清单缺失或损坏时报告状态未知。
 
-变更由下一次 Hook/CLI 读取，通常不需重启网关。完成后 doctor；它核对静态定义、双库和模型，不证明当前会话已加载 Hook。真实触发按[debug](../debug/SKILL.md)验证。
+变更由下一次 Hook/CLI 读取，通常不需重启网关。完成后依次执行 `status` 与 `doctor`；`doctor` 核对 `sqlite3`、静态 Hook、双库和模型（`ready` 不证明当前已运行会话加载了 Hook，新会话实测按[debug](../debug/SKILL.md)验证）。

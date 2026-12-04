@@ -112,6 +112,11 @@ export function createBackend({event,config,saveState,prompt,connect=connectNami
     return remote;
   };
   return {
+    async checkSqlite() {
+      const rows=await queryJson(":memory:",`SELECT json_extract('{"ready":1}','$.ready') AS ready;`);
+      if(rows[0]?.ready!==1)throw new Error("sqlite3 CLI 不支持 -readonly / -json / JSON 查询");
+      return {ok:true,bin:config.sqliteBin??"sqlite3"};
+    },
     async read() {
       const row=await loadIndexRow();
       const {cwd,task}=await resolveWorkspace(row);
