@@ -1,5 +1,19 @@
 # 更新日志
 
+## [0.11.2] - 2026-12-04
+
+修复非 Windows 平台运行依赖完整性检查 Hook 时的错误通知路径，并强化 Linux SSH 远端接入的公共安装引导。
+
+### Bug 修复
+
+- 非 Windows 平台执行 `depcheck-hook` 发现发布包缺失时，只将结果落盘 `depcheck-last.json` 并返回 `logged_non_windows`，不再尝试注册或弹出 Windows Toast 通知（[#239](https://github.com/ONEGAYI/ZCode-Plugins/pull/239)）。
+
+### 其他改进
+
+- `setup` 技能补齐 Linux Source Server 远端检查与交接流程：核对插件安装与全局启用状态、执行 `depcheck-hook.mjs --scan-only`，并引导衔接命名插件完成配置与终检门禁（[#239](https://github.com/ONEGAYI/ZCode-Plugins/pull/239)）。
+
+> **验证范围**：Windows 通知分支（`win32`）与非 Windows 跳过分支（`linux`）均已在契约测试中显式覆盖，跨平台复审通过；真实 Linux SSH 远端环境与 Windows 弹窗表现待真机验收。
+
 ## [0.11.1] - 2026-12-01
 
 local-only 新增 Windows x64 ZCode `4.1.2.11125` 适配，并在隔离宿主验证了无登录本地链路和网关重连。
@@ -323,6 +337,7 @@ local-only 新增 Windows ZCode `3.18.1.10376` 适配，setup 可为这一发行
 > **联网边界**：local-only 免除官方远控连接，模型服务与套餐查询仍需相应服务可达。日常安装与在线 relay 的实际用户验收独立于隔离开发验证。
 
 <!-- 变更链接 -->
+[0.11.2]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.01...plugins-2026.12.04
 [0.11.1]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.25...plugins-2026.12.01
 [0.11.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.23...plugins-2026.11.25
 [0.10.8]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.21...plugins-2026.11.23
