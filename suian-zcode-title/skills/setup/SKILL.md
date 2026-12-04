@@ -22,7 +22,7 @@ description: 初始化、升级或卸载 ZCode 自动命名（含 Windows 桌面
    node "{{command_dir}}/install.mjs" "{{state_dir}}" --native-plugin --source-server --config "{{data_path}}/config.json" --installed-plugins "{{installed_plugins_json}}"
    ```
 
-   完成判据：两条命令均返回 `"ok": true`；复读 `{{data_path}}/config.json` 确认文件真实存在且包含 `registration: "native"`、`transport: "source-server"`、`dataDir` 与 `installedPluginsPath`。
+   完成判据：两条命令均返回 `"ok": true`；复读 `{{data_path}}/config.json` 确认文件真实存在且包含 `registration: "native"`、`transport: "source-server"`、`dataDir` 与 `installedPluginsPath`，并记录当前 `enabled` 状态（`enabled: false` 表示此前已主动暂停）。
 
 3. **探活 Source Server 并选定模型**：
    - 运行 `probe` 确认直连就绪（`"status": "probe_ok"`）：
@@ -32,14 +32,14 @@ description: 初始化、升级或卸载 ZCode 自动命名（含 Windows 桌面
      ```
 
      若返回 `source_server_not_ready` 或 `source_server_auth_unavailable`，按 [debug](../debug/SKILL.md) 核对同用户的 Source Server 状态后重试。
-   - 按 [configuration](../configuration/SKILL.md) 用 `models` 获取远端真实模型列表，交用户选定后通过 `cli.mjs set-model` 写入 `selection` 并启用（`enable: true`）。首次未选模型时保持不派发命名任务；原生插件启用后，新会话会在回复末尾收到配置提醒指令（主动暂停除外）。
+   - 按 [configuration](../configuration/SKILL.md) 用 `models` 获取远端真实模型列表，交用户选定后通过 `cli.mjs set-model` 写入 `selection`（**首次安装或用户明确要求恢复时传 `"enable": true`；若现有配置为 `enabled: false` 且用户未要求恢复，必须省略 `enable` 以保持暂停**）。首次未选模型时保持不派发命名任务；原生插件启用后，新会话会在回复末尾收到配置提醒指令（主动暂停除外）。
 4. **终检门禁**（全部核验并报告实际回执，方可宣称完成）：
-   - 执行 `status`：确认 `enabled: true`、`transport: "source-server"` 且 `selection` 三字段完整。
+   - 执行 `status`：确认 `transport: "source-server"`、`selection` 三字段完整，且 `enabled` 与上一步预期一致（首次/恢复为 `true`，主动暂停仍为 `false`）。
    - 再次执行 `probe`：确认 `probe_ok`。
    - 执行 `doctor`（stdin 传入远端已索引真实会话的 `session_id` 与 `workspace_path`）：
-     - 期望回执：`status: "ready"`、`hook: "configured"`、`providerCount > 0`、`reasonCode` 为空。
-     - 若仅因当前会话早于插件安装或尚未写入任务索引而报 `reasonCode: "source_task_unindexed"`，且 `hook: "configured"`、`providerCount > 0`，须向用户如实报告**“静态配置与依赖已就绪，实测触发待验证”**；切勿把带报错的结果写成已生效。
-   - 告知用户：**Hook 在会话创建时快照，必须新开一个远程会话**完成一轮对话后，核对 `{{state_dir}}/hook.log.jsonl` 的 `dispatched`、`runner.log.jsonl` 的 `renamed`/`kept`，以及 Desktop 标题。卸载使用宿主的原生插件卸载。
+     - **预期为启用状态时**：要求 `status: "ready"`、`hook: "configured"`、`providerCount > 0`、`reasonCode` 为空；若仅因当前会话早于插件安装或尚未写入任务索引而报 `reasonCode: "source_task_unindexed"`，且 `hook: "configured"`、`providerCount > 0`，须向用户如实报告**“静态配置与依赖已就绪，实测触发待验证”**，切勿把带报错的结果写成已生效。
+     - **保持主动暂停（`enabled: false`）时**：验证 `hook: "configured"`、`providerCount > 0`、`sqlite.ok !== false` 且无 `reasonCode`（因主动暂停 `doctor` 预期返回 `status: "not_ready"`），向用户汇报**“配置有效、仍保持暂停”**，不强制启用。
+   - 告知用户（非暂停状态）：**Hook 在会话创建时快照，必须新开一个远程会话**完成一轮对话后，核对 `{{state_dir}}/hook.log.jsonl` 的 `dispatched`、`runner.log.jsonl` 的 `renamed`/`kept`，以及 Desktop 标题。卸载使用宿主的原生插件卸载。
 
 ## Windows 桌面网关
 

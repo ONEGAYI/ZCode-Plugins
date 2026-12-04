@@ -455,6 +455,11 @@ test("set-model 校验宿主真实模型目录后原子写入并保留既有配�
   assert.equal(bad.status,1);
   assert.equal(JSON.parse(bad.stdout).reasonCode,"naming_model_unavailable");
   assert.deepEqual(JSON.parse(readFileSync(config,"utf8")),initial,"不可用模型绝不能修改配置文件");
+  const keepPaused=await invoke({session_id:"sess_fixture",selection:{providerId:"zai",modelId:"glm-4.5-air",options:{reasoningLevel:"low"}}});
+  assert.equal(keepPaused.status,0,keepPaused.stdout+keepPaused.stderr);
+  assert.equal(JSON.parse(keepPaused.stdout).enabled,false,"省略 enable 时必须保留既有主动暂停状态");
+  assert.equal(JSON.parse(readFileSync(config,"utf8")).enabled,false);
+  assert.deepEqual(JSON.parse(readFileSync(config,"utf8")).selection,{providerId:"zai",modelId:"glm-4.5-air",options:{reasoningLevel:"low"}});
   const ok=await invoke({session_id:"sess_fixture",selection:{providerId:"zai",modelId:"glm-4.5-air",options:{reasoningLevel:"high"}},enable:true});
   assert.equal(ok.status,0,ok.stdout+ok.stderr);
   const parsed=JSON.parse(ok.stdout);

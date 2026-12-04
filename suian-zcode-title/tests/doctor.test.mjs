@@ -99,6 +99,15 @@ test('远端 doctor 只有可用的模型档位和已登记的会话才静态就
   const ready=await check(selection);
   assert.equal(ready.status,'ready');
   assert.equal(ready.hookDetails.execution,'not_verified');
+  const paused=await runDoctor({
+    pluginRoot,configFile,event:{session_id:'sess_fixture'},
+    config:{registration:'native',transport:'source-server',enabled:false,selection},
+    backend:{read:async()=>({title:'fixture',turnCount:1,context:{recent_turns:[]},sourceTaskMissing:false}),models:async()=>view},
+  });
+  assert.equal(paused.status,'not_ready');
+  assert.equal(paused.reasonCode,undefined,'主动暂停但配置有效时不应报错误 reasonCode');
+  assert.equal(paused.hook,'configured');
+  assert.equal(paused.providerCount,1);
 });
 
 test('doctor 在 sqlite3 不可用时返回结构化 sqlite_unavailable，不掩盖 Hook 与模型诊断', async t => {
