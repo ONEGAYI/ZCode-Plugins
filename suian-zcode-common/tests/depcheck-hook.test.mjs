@@ -56,6 +56,7 @@ test('依赖齐全时只落盘检查结果，不安装身份不发通知', async
   const result = await runDepcheckHook({
     payload: { session_id: 'sess_x' },
     dataDir,
+    platform: 'win32',
     scan: () => scanSuianPlugins({ homeDir: world.homeDir }),
     ensureIdentity: async () => { identityCalled = true; return { action: 'cached' }; },
     notify: async () => { notifyCalled = true; return { shown: true }; },
@@ -75,6 +76,7 @@ test('发现缺失时先确保 Toast 身份再以修复引导文案通知', asyn
   const result = await runDepcheckHook({
     payload: { session_id: 'sess_x' },
     dataDir,
+    platform: 'win32',
     scan: () => scanSuianPlugins({ homeDir: world.homeDir }),
     ensureIdentity: async arg => { calls.identity.push(arg); return { action: 'installed' }; },
     notify: async arg => { calls.notify.push(arg); return { shown: true }; },
@@ -96,6 +98,7 @@ test('通知处于冷却（shown:false）时不视为错误', async t => {
   const result = await runDepcheckHook({
     payload: { session_id: 'sess_x' },
     dataDir: join(world.root, 'data'),
+    platform: 'win32',
     scan: () => scanSuianPlugins({ homeDir: world.homeDir }),
     ensureIdentity: async () => ({ action: 'cached' }),
     notify: async () => ({ shown: false, reason: 'cooldown' }),
