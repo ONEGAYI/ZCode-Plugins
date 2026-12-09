@@ -91,7 +91,7 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | local-only/patch.mjs | status/prepare/apply/restore/forget 统一按档案识别；格式 1 记录兼容、格式 2 绑定档案/平台；候选与目标同档案后才允许写入，旧补丁自备份升级；拒绝跨包/降级/损坏状态，保留运行实例及摘要检查；跨版本残留在 status 单列并由 forget 清理（默认预演，仅当前包是已登记原版时可用，从不改动 app.asar） |
 | local-only/registry-snapshot.ps1 / registry-diff.mjs | 同用户隔离验收的注册表备份与核对（不进发布目录）：限定子树全量导出键、值名含默认值、类型与原始数据，不按内容筛选；按键和值名区分改动、新增、删除，键存在性参与比较，限定根不同拒绝比较；快照带完整性标记，读取失败或缺少标记不能得出无差异；写回不带人工确认的名单时只预览，带名单时只写回名单内改动项并先以序数比较核对当前值未被改动，名单外与新增删除只报告 |
 | tests/local-only-routing.test.mjs | 两合成包独立入口/修订号路由、历史状态/候选兼容、同包升级与还原、跨档案/降级/未知包/损坏记录拒绝且目标不写入 |
-| tests/local-only-stale-state.test.mjs | 跨版本残留契约（#247）：升级后旧状态与备份的识别、写命令仍拒绝、forget 预演与确认清理、备份不符只删状态、新包未登记与同版本被改写拒绝、同版本重装不算残留、孤儿备份、格式 1 状态与 CLI 用法 |
+| tests/local-only-stale-state.test.mjs | 跨版本残留契约（#247）：升级后旧状态与备份的识别、写命令仍拒绝、forget 预演与确认清理、备份不符时备份与状态记录都保留且原样重复预演与确认结论不变、备份位置被同名目录占用时 status 与 forget 返回结构化结果且文件不变、新包未登记与同版本被改写拒绝、同版本重装不算残留、孤儿备份、格式 1 状态与 CLI 用法 |
 | tests/local-only-lab.test.mjs | LO-01 契约测试：目录树/启动器/清单、身份不匹配拒绝、越界路径检出、副本篡改检出、BOM 与 WQL 转义回归、teardown 只清 lab 内 |
 | tests/local-only-fixture.mjs | LO-03 提取的契约共享 fixture：真实产物锚点切片（含 v2 注入点）与合成 asar 构造；顶层预置压缩名占位（let b2）防注入体向模块顶层引入裸 var 的回归 |
 | tests/local-only-patch.test.mjs | LO-02 契约测试：真实锚点切片注入与 ESM 语法检查、asar 往返/确定性/unpacked 保留、fuse wire 解析、status 三态、身份/锚点失配拒绝、apply 全链与重复识别、运行实例拒绝、restore 摘要核对与目标变化拒绝 |
