@@ -18,5 +18,6 @@ export const EXIT_CODES = Object.freeze({
   fuse_validation_enabled: 15,
   anchor_mismatch: 16,
   invalid_metadata: 17,
+  no_stale_state: 18,
 });
 
