@@ -44,6 +44,17 @@ async function sha256File(filePath) {
   return hash.digest('hex');
 }
 
+// 残留备份的摘要：区分不存在、可读、存在但读不了（同名目录、无权限、读取中途出错）。
+// 读不了的备份证明不了任何事，只如实报告，由调用方保留原路径并给出结构化的拒绝。
+async function readBackupDigest(backup) {
+  if (!(await exists(backup))) return { exists: false, sha256: null };
+  try {
+    return { exists: true, sha256: String(await sha256File(backup)).toLowerCase() };
+  } catch (error) {
+    return { exists: true, sha256: null, unreadable: true, error: error.code ?? error.message };
+  }
+}
+
 function integrityFor(buffer) {
   const hash = createHash('sha256').update(buffer).digest('hex');
   const blocks = [];
@@ -316,25 +327,40 @@ async function inspectStale({ actual, state, profiles, platform, asarPath }) {
     if (currentSha === recordedOriginal || currentSha === recordedPatched) return null;
     // exe 版本没变、当前包也不是已登记原版：同版本被外部改写，属于冲突，不提供清理。
     const packageChanged = state.targetExeFileVersion !== actual.exeFileVersion || installedOriginal;
-    const backupExists = await exists(backup);
+    const backupFile = await readBackupDigest(backup);
+    const { unreadable } = backupFile;
     return {
       ...base,
       kind: packageChanged ? 'stale_state' : 'foreign_state',
       recordedExeFileVersion: state.targetExeFileVersion,
       recordedPatchVersion: state.patchVersion,
       recordedProfileId: state.profileId ?? null,
-      backup: backupExists
-        ? { exists: true, matchesRecorded: String(await sha256File(backup)).toLowerCase() === recordedOriginal }
-        : { exists: false, matchesRecorded: false },
+      backup: unreadable
+        ? { exists: true, matchesRecorded: false, unreadable: true }
+        : { exists: backupFile.exists, matchesRecorded: backupFile.sha256 === recordedOriginal },
       cleanupAvailable: packageChanged && installedOriginal,
       reason: installedOriginal ? null : packageChanged
         ? '当前 app.asar 不是已登记的原版包；等待该版本适配后再清理'
         : '当前 app.asar 既不是记录的原版也不是补丁版（被其它工具改写），请人工核对',
     };
   }
-  if (!(await exists(backup)) || !byCurrent.ok) return null;
+  if (!byCurrent.ok) return null;
+  const backupFile = await readBackupDigest(backup);
+  if (!backupFile.exists) return null;
+  if (backupFile.unreadable) {
+    return {
+      ...base,
+      kind: 'orphan_backup',
+      recordedExeFileVersion: null,
+      recordedPatchVersion: null,
+      recordedProfileId: null,
+      backup: { exists: true, matchesRecorded: false, unreadable: true },
+      cleanupAvailable: false,
+      reason: `备份 ${backup} 存在但无法读取（${backupFile.error}），已保留原处，请人工核对`,
+    };
+  }
   // 没有状态却留着备份：等于当前原版时 apply 可直接复用，否则它只会挡住 apply。
-  const backupSha = String(await sha256File(backup)).toLowerCase();
+  const backupSha = backupFile.sha256;
   if (backupSha === currentSha) return null;
   const registered = profiles.some(p => p.platform === platform && String(p.packageIdentity.appAsarSha256).toLowerCase() === backupSha);
   return {
@@ -432,14 +458,11 @@ export async function patchStatus({
         : {}),
     };
   } else if (activeState) patchState = 'conflict';
-  let backupInfo = null;
-  if (await exists(backup)) {
-    const backupSha = String(await sha256File(backup)).toLowerCase();
-    const expectedBackupSha = activeState ? String(activeState.originalAsarSha256).toLowerCase() : originalSha;
-    backupInfo = { exists: true, sha256: backupSha, matchesOriginal: backupSha === expectedBackupSha };
-  } else {
-    backupInfo = { exists: false, sha256: null, matchesOriginal: false };
-  }
+  const backupFile = await readBackupDigest(backup);
+  const expectedBackupSha = activeState ? String(activeState.originalAsarSha256).toLowerCase() : originalSha;
+  const backupInfo = !backupFile.exists ? { exists: false, sha256: null, matchesOriginal: false }
+    : backupFile.unreadable ? { exists: true, sha256: null, matchesOriginal: false, unreadable: true }
+    : { exists: true, sha256: backupFile.sha256, matchesOriginal: backupFile.sha256 === expectedBackupSha };
   const mismatches = [];
   if (actual.exeFileVersion !== packageIdentity.exeFileVersion) mismatches.push(`exe 版本不符：实际 ${actual.exeFileVersion}，期望 ${packageIdentity.exeFileVersion}`);
   if (currentSha !== originalSha && patchState !== 'patched') mismatches.push(`app.asar 摘要不属于已登记原版或补丁版：${actual.appAsarSha256}`);
@@ -857,8 +880,15 @@ export async function patchForget({
     if (stale.backup.exists && !stale.backup.matchesRecorded) {
       // 备份与记录不符时状态记录是它唯一的来历凭证，两者一起保留。只删状态的话，
       // 原样重试时这份备份会被当成没有状态的孤儿备份，摘要恰好属于已登记原版就会被删除。
+      // 备份存在但读不了时同样证明不了它与记录相符，按同一规则处理。
       plan.push(
-        { path: stale.backupPath, remove: false, reason: '备份摘要与状态记录的原版摘要不符，请人工核对后处理' },
+        {
+          path: stale.backupPath,
+          remove: false,
+          reason: stale.backup.unreadable
+            ? '备份存在但无法读取（可能被同名目录占用或没有读取权限），请人工核对后处理'
+            : '备份摘要与状态记录的原版摘要不符，请人工核对后处理',
+        },
         { path: stale.statePath, remove: false, reason: '上面那份备份的来历凭证；人工核对并删除或更正该备份后重新执行 forget，即会清理这条状态记录' },
       );
     } else {

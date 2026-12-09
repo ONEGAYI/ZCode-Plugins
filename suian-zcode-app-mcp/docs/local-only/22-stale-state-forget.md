@@ -44,8 +44,8 @@
 
 | 检查 | 结果 |
 | --- | --- |
-| 补丁工具契约 | 新增 `local-only-stale-state.test.mjs` 9 项，先红后绿：红阶段 9 项全部失败（现状报 `conflict`、没有 `staleState`、没有 `patchForget`、用法不含 `forget`），实现后通过。覆盖升级残留的识别、写命令仍拒绝、预演不写、确认后清理并可重新打补丁、备份不符只删状态、新包未登记与同版本被改写拒绝、同版本重装不算残留、孤儿备份两种、格式 1 状态、CLI 用法与退出码表 |
-| 本地补丁与发布构建回归 | `local-only-*.test.mjs` 全部文件（含逐包档案）与 `release-build.test.mjs` 共 127 项通过 |
+| 补丁工具契约 | 新增 `local-only-stale-state.test.mjs` 11 项，先红后绿。实现时 9 项在红阶段全部失败（现状报 `conflict`、没有 `staleState`、没有 `patchForget`、用法不含 `forget`），实现后通过；审查修复时改写 1 项、新增 2 项，同样先红后绿。覆盖升级残留的识别、写命令仍拒绝、预演不写、确认后清理并可重新打补丁、备份不符时两者都保留且原样重复结论不变、新包未登记与同版本被改写拒绝、同版本重装不算残留、孤儿备份两种、备份位置被目录占用、格式 1 状态、CLI 用法与退出码表 |
+| 本地补丁与发布构建回归 | `local-only-*.test.mjs` 全部文件（含逐包档案）与 `release-build.test.mjs` 实现时 127 项通过，审查修复后 129 项通过 |
 | 安装脚本 | `setup.test.mjs` 新增 2 项，先红后绿：改动前预检不拒绝、外部应用命令走到 `apply`（桩回执退出码 12 而非 11）。全文件 59 项通过 |
 | 隔离副本冒烟 | 见下表，21 步全部通过 |
 | 日常安装目录 | 操作前后 `app.asar` 与 exe 的 SHA-256、大小、修改时间一致，`resources/` 一级文件清单一致 |
@@ -58,11 +58,24 @@
 | 写入手工状态后 `status` | `supported:true`、`original`、新包档案；`staleState.kind: stale_state`，记录版本 `4.1.2.11125`，`cleanupAvailable: true`，备份不存在 |
 | `prepare`、`restore` | 均退出码 11、`digest_mismatch`，原因含 `forget` |
 | `forget`（预演） | 退出码 0，只列出状态文件；文件未改动 |
-| 放入摘要不符的占位备份后 `forget`（预演） | 退出码 11：删 1 留 1，保留项为占位备份 |
-| `forget --yes` | 退出码 11：状态记录已删，占位备份原样保留 |
-| `status` | `staleState.kind: orphan_backup`、`cleanupAvailable: false`；再次 `forget --yes` 以 `digest_mismatch` 拒绝 |
+| 放入摘要不符的占位备份后 `forget`（预演）（审查修复前） | 退出码 11：删 1 留 1，保留项为占位备份。结论已变，见下一节 |
+| `forget --yes`（审查修复前） | 退出码 11：状态记录已删，占位备份原样保留。结论已变，见下一节 |
+| `status`（审查修复前） | `staleState.kind: orphan_backup`、`cleanupAvailable: false`；再次 `forget --yes` 以 `digest_mismatch` 拒绝。结论已变，见下一节 |
 | 人工移除占位备份后 `prepare` → `apply` | 候选属于新包档案；补丁版 `app.asar` 的 SHA-256 为 `75ce445deb33eb2187fa54e9b5f35f0e8a532468d4ad78befcf95df0317fd853`，与 [4.2.0 适配记录](21-windows-4.2.0-candidate.md)一致 |
 | `status` → `restore` → `status` | `patched` 且 `staleState` 为 `null`；还原后的摘要等于原包 `102f6bfa…`；状态记录与备份均已不存在 |
+
+## 审查修复
+
+PR 审查（[#248](https://github.com/ONEGAYI/ZCode-Plugins/pull/248)）对 `forget` 提出两条，均已修复：
+
+| 问题 | 修复 | 回归 |
+| --- | --- | --- |
+| 备份与记录不符时，确认清理保留了备份却先删掉了状态记录。文件原样再预演，这份备份被当成没有状态的孤儿备份，摘要属于已登记原版就会进删除清单 | 两者一起列入保留清单，不删除任何文件；人工删除或更正备份后再执行 `forget` 才清掉状态记录。备份与记录相符、备份不存在、真正没有状态的孤儿备份，判定不变 | 当前包、状态记录、备份分属三个已登记原包，同一输入连续预演、确认、再预演、再确认，删除清单始终为空，三个文件逐字节不变；同一份备份在没有状态记录时仍可清理 |
+| 备份位置被同名目录占用时，`status` 与清理预演直接抛 `EISDIR` | 备份存在但读不了时如实标出 `backup.unreadable`，不再抛系统错误：没有状态记录的按未登记的孤儿备份保留；有状态记录的与记录一起保留 | 两种情形下 `status`、预演、确认都返回结构化结果，目录原样保留，`app.asar` 与状态记录逐字节不变；位置空出来后状态记录照常可以清理 |
+
+上面冒烟表的“占位备份”三步先于审查修复，冒烟没有重跑，这三步以本节为准。
+
+未改的相邻表现：同样现场下 `apply`（没有状态记录的已登记原版、对已应用补丁重复应用）与已应用状态的 `restore` 仍会抛 `EISDIR`，都在写文件之前中止、不改动任何文件。这三条不在审查点名范围内，是否并入由维护者决定。
 
 ## 过程中的一次失误
 

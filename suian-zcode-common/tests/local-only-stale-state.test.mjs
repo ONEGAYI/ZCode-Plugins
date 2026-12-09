@@ -326,6 +326,69 @@ test('只剩备份没有状态时识别为孤儿备份：已登记原版的备�
   assert.equal(await exists(other.backup), true);
 });
 
+test('备份位置被同名目录占着时，status 与清理预演都返回需人工核对的结构化结果，不抛系统错误', async t => {
+  // 没有状态记录：当前是已登记原版，备份位置读不了。
+  const newer = packageAt('new', NEWER_VERSION, 1);
+  const older = packageAt('old', OLDER_VERSION, 3);
+  const bare = await installDir(t, { profiles: [newer.profile, older.profile] });
+  await bare.install(newer);
+  await mkdir(bare.backup);
+  const bareAsar = await readFile(bare.asarPath);
+  const status = await patch.patchStatus(bare.options());
+  assert.equal(status.ok, true);
+  assert.equal(status.patchState, 'original');
+  assert.equal(status.backup.exists, true);
+  assert.equal(status.backup.unreadable, true);
+  assert.equal(status.staleState.kind, 'orphan_backup');
+  assert.equal(status.staleState.backup.exists, true);
+  assert.equal(status.staleState.backup.unreadable, true);
+  assert.equal(status.staleState.cleanupAvailable, false);
+  assert.match(status.staleState.reason, /无法读取[\s\S]*人工核对/);
+  const barePlan = await patch.patchForget(bare.options());
+  assert.equal(barePlan.ok, false);
+  assert.equal(barePlan.code, 'digest_mismatch');
+  assert.equal(barePlan.dryRun, undefined, '没有给出可执行的计划');
+  const bareDone = await patch.patchForget({ ...bare.options(), yes: true });
+  assert.equal(bareDone.ok, false);
+  assert.equal(bareDone.code, 'digest_mismatch');
+  assert.equal((await stat(bare.backup)).isDirectory(), true, '目录原样保留');
+  assert.deepEqual(await readFile(bare.asarPath), bareAsar, '不碰安装包');
+
+  // 升级后的残留：旧备份被换成同名目录，状态记录还在。
+  const upgraded = await upgradedInstall(t);
+  await rm(upgraded.backup);
+  await mkdir(upgraded.backup);
+  const [asarBefore, stateBefore] = await readAll([upgraded.asarPath, upgraded.state]);
+  const stale = await patch.patchStatus(upgraded.options());
+  assert.equal(stale.ok, true);
+  assert.equal(stale.supported, true, '备份读不了不改变“当前包是已登记原版”的结论');
+  assert.equal(stale.patchState, 'original');
+  assert.equal(stale.staleState.kind, 'stale_state');
+  assert.equal(stale.staleState.backup.exists, true);
+  assert.equal(stale.staleState.backup.unreadable, true);
+  assert.equal(stale.backup.unreadable, true);
+  const stalePlan = await patch.patchForget(upgraded.options());
+  assert.equal(stalePlan.ok, false);
+  assert.equal(stalePlan.code, 'digest_mismatch');
+  assert.deepEqual(stalePlan.wouldRemove, []);
+  assert.deepEqual(stalePlan.wouldKeep.map(item => item.path), [upgraded.backup, upgraded.state]);
+  assert.match(stalePlan.wouldKeep[0].reason, /无法读取[\s\S]*人工核对/);
+  const staleDone = await patch.patchForget({ ...upgraded.options(), yes: true });
+  assert.equal(staleDone.ok, false);
+  assert.equal(staleDone.code, 'digest_mismatch');
+  assert.deepEqual(staleDone.removed, []);
+  assert.deepEqual(staleDone.kept.map(item => item.path), [upgraded.backup, upgraded.state]);
+  assert.equal((await stat(upgraded.backup)).isDirectory(), true, '目录原样保留');
+  assert.deepEqual(await readFile(upgraded.state), stateBefore, '状态记录不动');
+  assert.deepEqual(await readFile(upgraded.asarPath), asarBefore, '不碰安装包');
+
+  // 备份位置空出来之后，状态记录照常可以清理：“不存在”与“存在但读不了”是两种结论。
+  await rm(upgraded.backup, { recursive: true });
+  const cleaned = await patch.patchForget({ ...upgraded.options(), yes: true });
+  assert.equal(cleaned.ok, true, cleaned.reason);
+  assert.deepEqual(cleaned.removed, [upgraded.state]);
+});
+
 test('历史格式 1 状态的跨版本残留同样识别', async t => {
   const { options, state, newer } = await upgradedInstall(t);
   const legacy = JSON.parse(await readFile(state, 'utf8'));
