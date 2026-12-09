@@ -16,7 +16,24 @@ function candidateFrom(result,currentTitle) {
   return value;
 }
 
-export async function runNaming({backend,selection,state={},apply=false,eventUserId,timeoutMs=120000}) {
+// 没有用户进展的 Stop（后台通知批次带出的后续回合）不必命名：最近真人消息、标题与
+// 真人消息下的正文都还等于上次成功命名时的基线。只在基线齐全时介入，
+// 其余会由完整流程给出专门结论的情形一律让行；探测本身出错则回落完整流程。
+async function withoutProgress({backend,state,eventUserId,onProbeError}) {
+  if(typeof state.lastUserId!=="string"||typeof state.lastTurnsDigest!=="string"||typeof backend.probe!=="function")return null;
+  let progress;
+  try {progress=await backend.probe();}
+  catch(error) {try {await onProbeError?.(error);}catch {}return null;}
+  if(progress.taskType==="selection_side_chat"||progress.sourceTaskMissing||progress.archived||progress.deleted||progress.running||!progress.turnCount)return null;
+  if(eventUserId&&eventUserId!==progress.latestUserId)return null;
+  if(state.pendingTitle!==undefined||state.locked||progress.titlePolicy?.locked)return null;
+  if(progress.latestUserId!==state.lastUserId||progress.title!==state.lastTitle||progress.turnsDigest!==state.lastTurnsDigest)return null;
+  return progress.title;
+}
+
+export async function runNaming({backend,selection,state={},apply=false,eventUserId,timeoutMs=120000,onProbeError}) {
+  const settled=await withoutProgress({backend,state,eventUserId,onProbeError});
+  if(settled!==null)return{status:"no_user_progress",title:settled};
   const before=await backend.read();
   // 辅助对话有 Stop 和会话记录，但不进宿主任务索引；不发起命名 RPC。
   if(before.taskType==="selection_side_chat")return{status:"skipped_side_chat",title:before.title};
@@ -104,6 +121,6 @@ export async function runNaming({backend,selection,state={},apply=false,eventUse
       throw new Error("原 Host 改名后读回不一致");
     result.status="renamed";
   }else result.status="kept";
-  await backend.saveState({...state,lastFingerprint:before.fingerprint,lastTitle:candidate.title,lastUserId:before.latestUserId,updatedAt:new Date().toISOString()});
+  await backend.saveState({...state,lastFingerprint:before.fingerprint,lastTitle:candidate.title,lastUserId:before.latestUserId,lastTurnsDigest:before.turnsDigest,updatedAt:new Date().toISOString()});
   return result;
 }

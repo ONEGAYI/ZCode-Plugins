@@ -190,7 +190,8 @@ if(args.includes("--help")||!args.length) {
         let state={};
         try {state=JSON.parse(await readFile(statePath,"utf8"));}
         catch(error) {if(error.code!=="ENOENT")throw error;}
-        result=await runNaming({backend,selection:config.selection,state,apply,eventUserId:event.user_message_id,timeoutMs:config.timeoutMs});
+        result=await runNaming({backend,selection:config.selection,state,apply,eventUserId:event.user_message_id,timeoutMs:config.timeoutMs,
+          onProbeError:error=>appendFile(join(dataDir,"runner.log.jsonl"),JSON.stringify({at:new Date().toISOString(),event:"fast_exit_probe_failed",sessionId:event.session_id,stage:error?.stage??null,reasonCode:error?.reasonCode??null,error:String(error?.message??error).slice(0,200)})+"\n","utf8")});
         result.sessionId=event.session_id;
         result.selection=config.selection;
         await appendFile(join(dataDir,"usage.jsonl"),JSON.stringify({at:new Date().toISOString(),...result})+"\n","utf8");

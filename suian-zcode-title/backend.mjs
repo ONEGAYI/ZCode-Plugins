@@ -2,7 +2,7 @@ import {execFile} from "node:child_process";
 import {promisify} from "node:util";
 import {win32} from "node:path";
 import {commonRuntime} from "./common-access.mjs";
-import {readHistory,recentSnapshot} from "./history.mjs";
+import {readHistory,recentSnapshot,readProgress} from "./history.mjs";
 
 const SESSION_ID_RE=/^sess(?:ion)?_[A-Za-z0-9_-]+$/;
 // Windows Host 回收进程树最多用 3.25 秒，给释放回执留余量，不增加模型预算。
@@ -133,6 +133,14 @@ export function createBackend({event,config,saveState,prompt,connect=connectNami
         if(meta?.taskId!==sessionId||meta.workspacePath!==task.workspacePath||meta.title!==history.session.title&&!freezeTitles.includes(history.session.title)){const mismatch=new Error("原 Host 与持久化标题不一致");mismatch.reasonCode="host_title_mismatch";throw mismatch;}
       }
       return{...recentSnapshot(history,cwd,config),freezeTitles,titleSource:history.session.titleSource??null,titlePolicy:await readTitlePolicy({sessionId}),archived:!!row?.archived,deleted:!!row?.deleted,running:row?.task_status==="running",
+        ...(sourceServer?(task?{sourceTask:task}:{sourceTaskMissing:true}):{})};
+    },
+    // 轻量探测：与 read 相同的索引行、工作区校验与标题策略，只不重建完整历史，也不连接原 Host。
+    async probe() {
+      const row=await loadIndexRow();
+      const {cwd,task}=await resolveWorkspace(row);
+      const progress=await readProgress({dbPath:config.sessionDb,sqliteBin:config.sqliteBin,sessionId,workspacePath:cwd});
+      return{...progress,titlePolicy:await readTitlePolicy({sessionId}),archived:!!row?.archived,deleted:!!row?.deleted,running:row?.task_status==="running",
         ...(sourceServer?(task?{sourceTask:task}:{sourceTaskMissing:true}):{})};
     },
     // 存在性校验与 resolveWorkspace 的容错链不同：查询异常不吞、不兜底，避免把"查不了"静默当"不存在"

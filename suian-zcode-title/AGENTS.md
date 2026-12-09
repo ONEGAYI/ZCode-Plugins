@@ -7,7 +7,7 @@
 - Toast 按钮的打开动作固定指向用户自带默认工作区 `%USERPROFILE%\.zcode\workspace\default`，不随插件位置变化。
 - 自动化测试与脚本严禁触发 `suian-zcode-title://` 协议激活链路（会弹 ZCode 官方确认模态框，无人值守时无限阻塞）。
 - 公共 vendor 是固定来源的协议与投影库；版本信息见 ../suian-zcode-common/vendor/NOTICE.md，不自动更新。
-- 新行为先写契约测试，记录红绿验证日志（docs/ 下按功能分卷，现有 round2-evidence.json 与 title-lock-evidence.json）；不添加无关功能。
+- 新行为先写契约测试，记录红绿验证日志（docs/ 下按功能分卷，现有 round2-evidence.json、title-lock-evidence.json 与 fast-exit-evidence.json）；不添加无关功能。
 - 会话 ID 同时接受旧版 `sess_` 与 3.16 的 `session_` 前缀；其余字符仍限制为字母、数字、下划线与连字符。前缀兼容测试不代表真实 3.16 Stop Hook 与自动命名已验收。
 - Linux Source Server 的命名任务显式选用 `transport: "source-server"`。只读两库，以任务索引主键 `workspace_key` 的远端身份限定任务 RPC，生成与释放仍使用独立工作区身份；未登记的远端任务不调用模型。原生 `UserPromptSubmit` 检查命名配置和当前模型目录，缺配置或选项已失效时请主 Agent 在本轮回复末尾附上提示；不新增模型调用。主动暂停保持静默。远端不部署或调用 Windows 通知。
 - MCP 创建会话的公共命名策略优先：locked:true 不生成；false 不推断手动保护，模型根据本地提示词决定保留或改名。既有无策略会话保留原手动标题保护。
@@ -49,12 +49,13 @@ node .\cli.mjs policy --config .\config.local.json      # 只读查询目标会�
 ### 链路概要
 
 1. Stop Hook（hook.mjs）收到事件：stop_hook_active:true 跳过；延迟 8 秒等持久化收尾后派发 cli.mjs run --apply，只传会话元数据，不解密或注入链接。worker.lock 串行，busy 让位下一轮。宿主在创建会话时快照 hooks，新条目只对新会话生效。
-2. 只读查询任务索引与 CLI SQLite 双库，校验工作区与标题一致。
-3. 按持久化 `session.revert` 裁剪回退分支：优先使用 `branchCutAfterMessageID` 拼接保留前缀与切点之后的新消息，兼容旧 `createdMessageID`；切点不存在时只保留已登记前缀。复用官方可见消息规则；用户文本每轮上限 1,200 字符、最初目标 800，取最近三轮。助手正文默认 2,000 字符，超额保留首尾；后台任务通知触发的可见回复归入通知前最近真人有效轮次。
-4. 经公共网关附着原 Host（握手短超时 8s，失败按 stage/reasonCode 分类），model-selection.getView 校验模型档位后调 zcode-agent.generateWorkspaceText。仅生成使用独立工作区身份，完成、失败或超时后释放辅助运行时，不把模型活动记到现有会话。真实目录、模型选择及改名目标不变。旧网关明确要求重载，不回退官方 terminal。
-5. 校验严格 JSON、字段、非空标题与安全边界；格式由本地提示词决定。输出无效时最多纠错两次，三次共享生成超时预算。写前复读，仅宿主 `generated` 标题变化且候选为 `rename` 时允许继续，是否写入以最新标题比较；`keep`、非 generated 标题变化、运行或内容变化仍返回 `stale_result`（附 `staleReason`：running/fingerprint/title）。Source Server 绑住本轮已登记的任务身份，改名前再核对索引主键；如果身份变化，丢弃候选（`workspace_identity`），下轮重新判断。
-6. `zcode-task.renameTask` 写回后三处核验（原 Host 与双库），保存指纹与用量。
-7. 远控类失败或所选命名模型／思考档位不在原 Host 可用目录时不改标题，按 7200 秒跨进程冷却弹原生 Toast；按钮可复制排障提示词或对命名插件免打扰 24 小时，协议激活由独立进程处理。`OIL_ZCODE_TITLE_DISABLE_TOAST=1` 静音。
+2. 先做轻量探测（`backend.probe`，不连原 Host）：只读索引行、会话库的消息头与不含正文的分片、标题策略，按同一套投影规则与回退裁剪算出最近真人消息、轮数和最近三轮正文摘要（真人消息前 1,200 字与直接挂在它下面的回复全文，通知触发的回复不计）。三者都等于上次成功命名保存的基线时返回 `no_user_progress`，到此为止：不重建完整历史、不连接原 Host、不调用模型、不写状态。状态缺基线、有待确认的改名或锁、会话不适合命名、事件已过期时让行给完整流程；探测出错记 `fast_exit_probe_failed` 后照常走完整流程。
+3. 只读查询任务索引与 CLI SQLite 双库，校验工作区与标题一致。
+4. 按持久化 `session.revert` 裁剪回退分支：优先使用 `branchCutAfterMessageID` 拼接保留前缀与切点之后的新消息，兼容旧 `createdMessageID`；切点不存在时只保留已登记前缀。复用官方可见消息规则；用户文本每轮上限 1,200 字符、最初目标 800，取最近三轮。助手正文默认 2,000 字符，超额保留首尾；后台任务通知触发的可见回复归入通知前最近真人有效轮次。
+5. 经公共网关附着原 Host（握手短超时 8s，失败按 stage/reasonCode 分类），model-selection.getView 校验模型档位后调 zcode-agent.generateWorkspaceText。仅生成使用独立工作区身份，完成、失败或超时后释放辅助运行时，不把模型活动记到现有会话。真实目录、模型选择及改名目标不变。旧网关明确要求重载，不回退官方 terminal。
+6. 校验严格 JSON、字段、非空标题与安全边界；格式由本地提示词决定。输出无效时最多纠错两次，三次共享生成超时预算。写前复读，仅宿主 `generated` 标题变化且候选为 `rename` 时允许继续，是否写入以最新标题比较；`keep`、非 generated 标题变化、运行或内容变化仍返回 `stale_result`（附 `staleReason`：running/fingerprint/title）。Source Server 绑住本轮已登记的任务身份，改名前再核对索引主键；如果身份变化，丢弃候选（`workspace_identity`），下轮重新判断。
+7. `zcode-task.renameTask` 写回后三处核验（原 Host 与双库），保存指纹、最近真人消息、正文摘要与用量。
+8. 远控类失败或所选命名模型／思考档位不在原 Host 可用目录时不改标题，按 7200 秒跨进程冷却弹原生 Toast；按钮可复制排障提示词或对命名插件免打扰 24 小时，协议激活由独立进程处理。`OIL_ZCODE_TITLE_DISABLE_TOAST=1` 静音。
 
 ### run 返回状态
 
@@ -62,6 +63,7 @@ node .\cli.mjs policy --config .\config.local.json      # 只读查询目标会�
 |---|---|
 | preview / renamed / kept | 候选、已写入并核验、模型决定保留 |
 | unchanged | 同一内容已处理，跳过模型 |
+| no_user_progress | 没有用户进展：最近真人消息、标题与真人消息下的回复都未变（后台通知批次带出的 Stop 常见），不连接原 Host、不调用模型、不计用量、不弹 Toast。状态里没有基线（升级前的旧状态）时不会出现，下一次成功命名后补齐 |
 | manual_title / locked | 无公共策略时，成功命名后非 generated 标题变化则保护；宿主 CronCreate 冻结的标题除外（命中会话内成功 CronCreate 的 input.title 时接管重命名，不锁，见 docs/freeze-takeover-evidence.json）；MCP 的公共 locked:true 优先阻止生成，false 明确不锁。公共锁经 cli.mjs lock/unlock 修改，删除旧状态仅解除旧锁 |
 | stale_result / outdated_event | 内容已更新或事件过期，丢弃结果 |
 | archived / running / empty / disabled / busy | 不适合命名或已暂停，不调用模型 |
@@ -74,9 +76,9 @@ node .\cli.mjs policy --config .\config.local.json      # 只读查询目标会�
 | --- | --- |
 | cli.mjs | 命令入口：stdin 事件、配置、共享锁、结果与日志；status/enable/disable/set-model/auth/unauth/lock/unlock/policy |
 | hook.mjs | Stop 派发：续跑保护、会话元数据、8 秒延迟、同目录后台 worker；原生 UserPromptSubmit 在 Linux 远端发出配置提醒指令 |
-| naming.mjs | 命名决策、去重、手动锁定保护、写前写后复核 |
-| backend.mjs | 只读双库与原 Host 服务适配 |
-| history.mjs | 历史重建、回退分支、最近三轮整理与指纹；投影策略经公共客户端契约加载 |
+| naming.mjs | 命名决策、去重、手动锁定保护、写前写后复核；没有用户进展时在读完整历史之前退出 |
+| backend.mjs | 只读双库与原 Host 服务适配；probe 是不连原 Host 的轻量探测 |
+| history.mjs | 历史重建、回退分支、最近三轮整理与指纹；轻量探测只取判定所需的正文；投影策略经公共客户端契约加载 |
 | common-access.mjs / release-layout.mjs | 公共客户端契约薄适配（定位、兼容声明、锚点优先级）与源码/发布双模式布局解析（发布根由上级 release.json 判定） |
 | ../suian-zcode-common/locate.mjs | 薄定位器单一源码；构建时作为业务包唯一允许的 common 输入分发进产物 |
 | toast.mjs / toast-action.mjs | 命名失败文案、排障提示词模板（部署时外置到数据目录）与自有协议调试入口；部署链走公共缓存外执行器，系统通知、冷却和剪贴板交给公共层 |
@@ -90,7 +92,7 @@ node .\cli.mjs policy --config .\config.local.json      # 只读查询目标会�
 | CHANGELOG.md | 用户可感知变更与版本验证边界 |
 | SKILL.md | 源码兼容路由，按请求读取拆分技能；公共配置委托 common 技能 |
 | ../suian-zcode-common/vendor/ | 两个插件共用的固定投影库与远控协议库，见公共 NOTICE.md |
-| tests/ | 命名、Hook、授权与通知契约、CLI 集成与发布目录契约；`npm test` 经 tests/common-fixture.mjs 预载合成宿主存储根 |
+| tests/ | 命名、Hook、授权与通知契约、CLI 集成、快速退出与发布目录契约；`npm test` 经 tests/common-fixture.mjs 预载合成宿主存储根 |
 
 ### 已验证与边界
 
