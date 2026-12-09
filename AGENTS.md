@@ -106,6 +106,7 @@ ZCode-Plugins/
 │   ├── toast-runtime.mjs / toast-executor.mjs # 缓存外共享 Toast 稳定运行时与自包含执行器（PKG-06）
 │   ├── local-only/         # LO 隔离 lab 与补丁 CLI；profiles.mjs / profiles/ 按包身份自动路由并保留旧档案，patch-env.mjs 管理通用约定，patch.mjs 提供 status/prepare/apply/restore；网关字节不改
 │   ├── vendor/             # 固定协议／投影及官方V4 decoder；保留来源和独立许可
+│   ├── vendor-build/       # conversation-wire 的重建工具：入口垫片经 stdin 送入、源码树只读，脚本以固定 esbuild 选项构建并生成清单，--check 只读核对；需独立工具链，不进发布目录
 │   └── skills/             # setup / configuration / debug
 │
 └── sources/                # 上游源码 submodule 引用（只读，见 sources/README.md）

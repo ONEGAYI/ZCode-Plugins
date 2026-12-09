@@ -71,7 +71,8 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | prerequisites.mjs | 两插件共用的安装检查：Node 版本、公共依赖；仅命名调用方要求 sqlite3 CLI 只读 JSON 能力 |
 | ui-capabilities.mjs | ZCode 应用版本与 MCP Apps MIME 判定；不注册业务资源或工具 |
 | vendor/ | 固定消息投影和远控协议库，见 NOTICE.md |
-| vendor/conversation-wire.js / vendor/conversation-wire.sources.json | 固定官方 V4 topic 帧组装／编码及快照／历史页 schema；登记源文件、ref 和构建 SHA，不代表安装版本逐字节一致 |
+| vendor/conversation-wire.js / vendor/conversation-wire.sources.json | 固定官方 V4 topic 帧组装／编码及快照／历史页 schema；登记源文件、ref 和构建 SHA（输入与产物都按 LF 字节），不代表安装版本逐字节一致；重建与只读核对见 vendor-build/ |
+| vendor-build/ | vendor/conversation-wire.js 的重建工具：conversation-wire.entry.ts 为再导出六个契约导出的入口垫片，经 stdin 送入，源码树只读；conversation-wire.mjs 以固定 esbuild 选项构建并生成清单，--check 只读核对现有产物、逐个输入与内存重建；需独立工具链目录，不进发布目录，不在 npm test 运行 |
 | vendor/LICENSE-ZCode / vendor/NOTICE-ZCode-current.md / vendor/LICENSE-zod | 官方Apache-2.0完整许可／NOTICE与构建内Zod MIT许可，禁止改成自有MIT归属 |
 | SKILL.md / README.md | 源码兼容路由与公共模块接口，完整操作流程在对应 skills/ 技能 |
 | CHANGELOG.md | common 插件发行记录，版本范围与 local-only 安装及兼容边界 |
@@ -96,6 +97,7 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | tests/local-only-lifecycle.test.mjs | LO-03 生命周期契约：v2 注入点输出与原版失败契约（官方路径零改写、开关关闭零行为变化）、P1 门控 vm 三态与回环约束、P6 自动启动 vm 行为（幂等/重试/零启动）、v1→v2 升级三路径 |
 | tests/local-only-registry.test.mjs | 注册表快照契约：合成快照覆盖两个 .ico 之间变化、exe 改 .ico 与删除的区分、类型变化与新增/删除归类、限定根不一致拒绝、QWORD 相邻大整数与不安全形式、不完整快照与空键增删；Windows 下在随机临时子键做真实往返：预览不写入、名单内才写回、另一程序的更新保留、当前值已变或仅大小写不同则跳过、不完整差异拒绝写回、QWORD 无损往返 |
 | tests/local-only-<版本>.test.mjs | 逐包档案契约：精确身份路由、摘要不符拒绝、旧档案保留、P1/P6 运行体 vm 行为；3.17.1 起含真实锚点切片全链注入与 node --check 语法验证 |
+| tests/vendor-conversation-wire.test.mjs | 固定协议库契约：选区引用 8 与 9 条在快照尾窗、分页结果、增量里放行且文本保留，三个反向对照的故障码不变，4.2.0 新增可选字段与评论状态流依赖的字段不被剥离，导出面与装配预算常量，清单自洽（git blob 口径、输入数、产物摘要与 banner 提交号） |
 | package.json / package-lock.json | 固定 Node/ws 版本与测试入口 |
 | docs/ | [共享运行时与 Release 规格](docs/shared-runtime-release-spec.md)、[开票索引](docs/shared-runtime-release-tickets.md)及脱敏验证证据；历史与本次验证分开 |
 | docs/client-contract.md | PKG-01 公共加载契约：锚点事实、定位规则、失败分类、导出清单、release.json 与构建输入说明及业务迁移指引 |
