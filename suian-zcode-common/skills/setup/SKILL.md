@@ -59,6 +59,7 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{{commo
 | `already_patched` | 目标已是当前版本补丁（无需再准备） | 只需激活开关与网关就绪检查 |
 | `prepared_upgrade` | 目标是旧版本补丁，升级候选已自备份准备 | 交付外部命令（apply 会自动还原后重应用） |
 | 升级遗留旧补丁状态（预检报 `preflight stopped`） | 当前包是受支持原版，但旧版本的状态记录与备份挡住了准备，setup 未做任何改动 | 请用户确认后执行 `forget --target <安装目录>` 预演并核对清单，加 `--yes` 清理，再重跑安装命令 |
+| 外部应用命令报 `REFUSED: the original backup exists but cannot be read`（退出码 11） | 原版备份的位置读不了（常见是被同名目录占用）。命令在调用补丁工具之前拒绝，`apply` 没有执行 | 请用户核对提示里指出的路径，人工处理后重新执行外部命令；Agent 不代为删除。目标已是当前补丁版时不会触发这条，问题留到还原时由工具报告 |
 | 待应用 | 外部命令已生成（`apply_script`/`restore_script`），用户尚未执行 | 等待用户关闭全部实例后自行执行 |
 | 已应用未生效 | 外部命令回执 `applied` 且 `activated:true`，但 Desktop 尚未重开 | 提示用户用原快捷方式重开 |
 | 验证就绪 | 重开后网关健康 `desktop_ready:true` 且原 Host 探针通过 | 汇报完成；仅连接不等于业务验收 |

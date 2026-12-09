@@ -259,6 +259,14 @@ $patchInfo = if ($status.PSObject.Properties['patchInfo']) { $status.patchInfo }
 $upgradeAvailable = ($null -ne $patchInfo -and $null -ne $patchInfo.PSObject.Properties['upgradeAvailable'])
 $applied = 'already'
 if ($status.patchState -ne 'patched' -or $upgradeAvailable) {
+    # 原版备份位置存在但读不了（例如被同名目录占用）：补丁工具会拒绝 apply，提前说明（#251）。
+    # 已是当前补丁版、不需要调用 apply 时不拦：激活开关与备份无关，备份的问题留到还原时由工具报告。
+    if ($status.PSObject.Properties['backup'] -and $null -ne $status.backup -and $status.backup.PSObject.Properties['unreadable'] -and $status.backup.unreadable) {
+        $backupPath = if ($status.backup.PSObject.Properties['path']) { [string]$status.backup.path } else { 'the original backup of app.asar' }
+        Write-Output ('REFUSED: the original backup exists but cannot be read, for example because a directory occupies that path: ' + $backupPath)
+        Write-Output 'Nothing was changed. Check that path, then rerun this script.'
+        exit 11
+    }
     $apply = Invoke-Patch @('apply', '--target', $target, '--candidate', $candidate)
     if (-not $apply.ok) {
         Write-Output ('FAILED: patch apply failed (' + $apply.code + '): ' + $apply.reason)
