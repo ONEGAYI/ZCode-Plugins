@@ -1,6 +1,6 @@
 # 更新记录
 
-## [Unreleased]
+## [0.5.2] - 2026-12-09
 
 后台任务通知带出的后续回合不再重复调用命名模型，同时保留所有会改变标题的情形。
 
@@ -14,6 +14,8 @@
 - 轻量探测出错时记 `fast_exit_probe_failed` 并照常走完整流程，不影响命名结果。失败后的重试不加退避。
 
 > **验证范围**：契约测试 161 项通过，新增 16 项先红后绿；去重指纹与改动前逐位一致，改动前后两个模块在随机消息上输出无差异。在专用测试会话上手工等价派发验证，通知批次之后 0.24 秒返回 `no_user_progress` 且不访问网关，基线或标题不符时照常进入完整流程。证据见 `docs/fast-exit-evidence.json`。Stop Hook 自动派发新代码、真实宿主上的重新生成与回退、长会话耗时未验证。
+
+> **发布验证**：已在隔离数据根经 `zcode.cjs` 从离线包完成安装，并核验发布入口 `status` 与 `doctor`（`not_configured`）及 `install --check-only`（`ok: true`）。
 
 ## [0.5.1] - 2026-12-04
 
@@ -135,6 +137,7 @@ ZCode 3.18 原生工作树会话在回复完成后也能自动命名。
 > **验证范围**：历史裁剪契约已验证，真实手机普通会话已完成命名验证；真实手机回退后继续输入的完整场景仍待验收。模型目录可用但运行时请求失败的情况沿用已有网关错误分类。
 
 <!-- 变更链接 -->
+[0.5.2]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.04...plugins-2026.12.09
 [0.5.1]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.25...plugins-2026.12.04
 [0.5.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.20...plugins-2026.11.25
 [0.4.4]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.12.1...plugins-2026.11.20
