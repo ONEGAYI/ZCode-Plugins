@@ -1,0 +1,121 @@
+{
+  "topic": "suian-zcode-title 没有用户进展的 Stop 快速退出",
+  "date": "2026-12-09T13:10:00+08:00",
+  "issue": "ONEGAYI/ZCode-Plugins#243",
+  "behavior": {
+    "exit": "最近真人消息、标题、真人消息下的回复都等于上次成功命名保存的基线时返回 no_user_progress：不重建完整历史、不连接原 Host、不调用模型、不写状态",
+    "digest": "最近三轮的正文摘要：真人消息前 1200 字与直接挂在它下面的回复全文；后台通知触发的回复不计；不受截断预算配置影响",
+    "yield": "状态缺基线、有待确认的改名或锁、标题策略为锁定、会话不适合命名、事件已过期时让行给完整流程",
+    "failure": "轻量探测出错时记 fast_exit_probe_failed 并照常走完整流程"
+  },
+  "baselineBefore": {
+    "branch": "feat/title-stop-fast-exit，基 dev e49954f",
+    "tests": 145,
+    "result": "title 全量通过（#244 子代理在同一基线上的运行记录）"
+  },
+  "after": {
+    "tests": 161,
+    "result": "pass",
+    "log": "新增 tests/fast-exit.test.mjs 16 项，其中 3 项是审查后补的回归；全量 24.7 秒"
+  },
+  "redGreenLog": [
+    {
+      "feature": "快速判定与基线保存（naming.mjs）",
+      "red": "只有通知批次的 Stop 仍返回 renamed 并调用模型；成功后状态没有 lastTurnsDigest",
+      "green": "返回 no_user_progress，不读完整历史、不调用模型、不写状态；新真人消息、回退、标题改动、正文变化仍进完整流程；旧状态缺基线时保持原行为并在成功后补齐",
+      "tests": ["tests/fast-exit.test.mjs"]
+    },
+    {
+      "feature": "轻量探测（history.mjs readProgress、backend.mjs probe）",
+      "red": "readProgress 与 backend.probe 不存在",
+      "green": "只读索引行、会话库消息头与不含正文的分片、标题策略；不连接原 Host；与完整读取得出相同的最近真人消息、轮数与摘要",
+      "tests": ["tests/fast-exit.test.mjs"]
+    },
+    {
+      "feature": "命令行与日志（cli.mjs）",
+      "red": "没有 no_user_progress 结果",
+      "green": "快速退出不访问网关，usage.jsonl 与 runner.log.jsonl 照常记录且不带用量；有进展时进入完整流程并连接网关",
+      "tests": ["tests/fast-exit.test.mjs"]
+    }
+  ],
+  "redNote": "最终版测试在未实现时 13 项里 9 项失败。通过的 4 项是不回归与前提检查：原行为在新真人消息与事件过期时不变、后端没有轻量探测时不变、投影策略的正文只降不升。",
+  "guards": [
+    {
+      "name": "与改动前的实现逐字段对照",
+      "what": "把改动前的 recentSnapshot（逐条遍历）抄进测试，随机消息序列下比较标题、指纹、最近真人消息、轮数与送给模型的上下文；另用改动前版本在固定输入上实际算出的指纹作常量锁",
+      "caught": "拆分归属逻辑后真人轮次表先整体建好，乱序数据里把回复之后的真人消息认作父节点；后台通知的归属同样丢了先后关系",
+      "gap": "抄录时把去重指纹的签名写成了截断后的上下文，实现里也犯了同一个错，对照因此没有暴露。由审查指出后改正，补上常量锁，并用改动前后两个模块做随机比对"
+    },
+    {
+      "name": "轻量探测与完整读取的判定字段对照",
+      "what": "同一批随机消息灌进真实 SQLite，比较最近真人消息、轮数与摘要；覆盖乱序、三种回退结构、保留前缀与切点后消息重叠、被正文降级的消息、多条正文分片",
+      "caught": "以“消息 ID → 位置”记位置时，裁剪结果里重复出现的消息被覆盖，同一条回复计了两次"
+    },
+    {
+      "name": "投影策略的前提检查",
+      "what": "13 种消息形状乘 7 种正文：去掉正文后已不可见的消息，有正文时结论不变；合成隐藏的助手消息有正文时仍不可见",
+      "caught": "无（守住轻量探测依赖的前提）"
+    },
+    {
+      "name": "变异验证",
+      "what": "三处故意改坏后只跑随机一致性用例：归属改在遍历结束后统一计算、轻量探测不取真人正文、补回正文按整条消息下标对位",
+      "result": "三者都触发断言失败（依次为对照断言、摘要断言、摘要断言），源码随后还原并逐字节核对"
+    }
+  ],
+  "defectsFoundWhileVerifying": [
+    "补回正文时用分片在整条消息里的下标，去索引只含正文分片的列表。合成数据的正文分片都在首位所以没暴露；真实助手消息是 step-start、text、step-finish，正文被丢弃，摘要永远对不上，快速退出形同虚设（不会误退出）。由真实会话对照发现，已改为按正文自身次序对位，并把该形状补进固定用例与随机用例。"
+  ],
+  "reviewFixes": [
+    {
+      "id": "zcodePluginsPR250-001",
+      "severity": "P2",
+      "defect": "重构时去重指纹的签名用了截断后的上下文，改动前取的是所选轮次的完整内容。长回复只改被首尾截掉的中段时指纹不变，完整路径把它判成 unchanged，重新生成的回复不触发重新命名",
+      "fix": "签名改回所选轮次的 {id, user, assistant}。新增用例：固定输入的指纹等于改动前实际算出的值、截断预算不影响指纹、只改中段时指纹变化而上下文不变、以上一次快照为基线时照常命名",
+      "verified": "改动前后两个模块在 300 轮独立生成的随机消息上完整快照输出无差异"
+    },
+    {
+      "id": "zcodePluginsPR250-002",
+      "severity": "P3",
+      "defect": "通知的识别改用过滤掉 synthetic 的可见正文。旧格式通知的正文只标在分片上、没有来源字段，认不出来，其可见回复从完整命名的上下文里掉出",
+      "fix": "看标签时不排除标了 synthetic 的文本分片。新增固定用例与随机形状",
+      "verified": "改动前后两个模块在 400 轮独立生成的随机消息（含 1199 条旧格式通知）上完整快照输出无差异"
+    }
+  ],
+  "machineVerified": {
+    "setup": [
+      "专用测试会话，工作区为本仓库；手工派发等价于 Stop Hook 的命令（cli.mjs run --apply --config），运行工作树里的新代码，状态写独立临时目录，Toast 静音",
+      "日常已安装的 title 0.5.0 与 common 0.11.1 照常自动运行；每一步都等它处理完再派发，避免两个进程抢同一个会话的标题",
+      "已安装 common 0.11.1 内联的投影策略与工作树版本逐分支一致，轻量探测的前提在它上面同样成立",
+      "stub 模式把网关配置改指本地计数桩：健康探测计数，升级请求直接断开"
+    ],
+    "steps": [
+      { "step": "基线建立", "input": "第一条真人消息之后", "mode": "live", "status": "kept", "durationMs": 6922, "gatewayRequests": "未计数", "usage": "2584 tokens" },
+      { "step": "无进展", "input": "同一会话，没有新消息", "mode": "stub", "status": "no_user_progress", "durationMs": 234, "gatewayRequests": 0, "usage": "无" },
+      { "step": "对照：基线不符", "input": "第二条真人消息之后，状态仍是旧基线", "mode": "stub", "status": "failed gateway_connection_failed", "durationMs": 350, "gatewayRequests": 1, "usage": "无" },
+      { "step": "新真人消息", "input": "第二条真人消息之后", "mode": "live", "status": "kept", "durationMs": 6115, "gatewayRequests": "未计数", "usage": "2860 tokens" },
+      { "step": "通知批次之后", "input": "后台子代理完成通知及其触发的回复落库之后", "mode": "stub", "status": "no_user_progress", "durationMs": 243, "gatewayRequests": 0, "usage": "无" },
+      { "step": "对照：最近真人消息与基线不符", "input": "把状态里的基线改掉", "mode": "stub", "status": "failed gateway_connection_failed", "durationMs": 352, "gatewayRequests": 1, "usage": "无" },
+      { "step": "还原基线", "input": "同上", "mode": "stub", "status": "no_user_progress", "durationMs": 244, "gatewayRequests": 0, "usage": "无" },
+      { "step": "对照：标题与基线不符", "input": "把状态里记的标题改掉", "mode": "stub", "status": "failed gateway_connection_failed", "durationMs": 304, "gatewayRequests": 1, "usage": "无" },
+      { "step": "还原基线", "input": "同上", "mode": "stub", "status": "no_user_progress", "durationMs": 234, "gatewayRequests": 0, "usage": "无" }
+    ],
+    "workerLog": "独立状态目录的 runner.log.jsonl 共 9 行，与上表一致；快速退出的进程内耗时 167–175 毫秒。usage.jsonl 里两次完整流程带用量，四次快速退出不带用量，失败不记用量。",
+    "consistency": "通知批次之后的真实会话（22 条消息、35 个分片；17 条 user 里 15 条仅供模型、2 条真人；5 条助手）：轻量探测与完整读取的标题、最近真人消息、轮数、摘要一致。",
+    "timing": "这个小会话上完整读取 27 毫秒，轻量探测 68–75 毫秒（三次查询）。读取本身并不更快，收益在不连网关、不调模型：6–7 秒降到 0.24 秒。",
+    "observed": "真实的后台子代理完成通知落库为 source: background_task、semantics.kind: background_notification、visibility: model-only，不是 task_notification。现有归属只认 task_notification 来源或以 <task-notification> 开头的文本，这类通知的回复既不进入送给模型的上下文，也不计入摘要。",
+    "cleanup": "测试会话已归档（未强制，无活跃原因）；临时状态目录、配置副本与数据库已删除，只保留 results.jsonl"
+  },
+  "notVerified": [
+    "Stop Hook 自动派发新代码：本次是手工等价派发，新代码尚未安装进缓存",
+    "真实宿主上的同一条真人消息下重新生成、回退、宿主自动改名：只有契约测试覆盖",
+    "长会话上轻量探测相对完整读取的耗时",
+    "Linux Source Server"
+  ],
+  "traps": [
+    "验收监视器按 task_notification 来源盯通知，真实来源是 background_task，一直没命中；通知到达后是靠只读查询消息结构才发现",
+    "监视脚本第一次因 .mjs 扩展名被当作 ES 模块而报错，同一行后续命令仍执行了一次派发。那次结果恰好是“新真人消息后基线不符”的对照，未改名、未写状态",
+    "只跑随机用例时，对照实现依赖的策略函数由另一条用例赋值，失败原因不是断言，变异结论一度不可信；已让用例自身就绪，并让脚本区分断言失败与其它报错后重验",
+    "测试初稿的三处笔误：漏导入、把合并后的助手正文当成两条、改名路径的读取次数（实际读三次）",
+    "对照实现是手抄的，抄错一处就守不住那一处：签名里的 recent 抄成了截断形式，实现里也是同一个错。对照之外还需要由改动前版本实际算出的常量锁，或直接拿改动前后的两个模块做比对"
+  ]
+}
