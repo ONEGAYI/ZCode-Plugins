@@ -127,6 +127,40 @@ test("成功后把最近三轮正文摘要存进状态",async()=>{
   assert.equal(box.state.lastUserId,"u3");
 });
 
+// 改动前（dev e49954f0）的 recentSnapshot 在下面这组固定输入上算出的去重指纹，用来锁住指纹口径。
+const BASELINE_FINGERPRINTS={
+  mixed:"9ad9fdfa5fa5106448e24b127e1a5ea51f8a41e6b76d3d450ff2f6f163bdde1f",
+};
+const shaped=(id,role,text,parentID,extra={},parts=[{type:"text",text}])=>({info:{id,role,parentID,...extra},parts});
+const baselineMixed=[
+  shaped("u0","user","最早需求"),shaped("a0","assistant","最早回答","u0"),shaped("u1","user","第一轮"),
+  shaped("n1","user","<task-notification>后台任务完成</task-notification>",null,{synthetic:true,source:"task_notification"}),
+  shaped("a1","assistant","回复一","u1"),shaped("a1n","assistant","后台结果汇报","n1")];
+const longReply="头".repeat(800)+"中".repeat(400)+"尾".repeat(1200),changedMiddle="头".repeat(800)+"改".repeat(400)+"尾".repeat(1200);
+const underUser=text=>[shaped("u","user","目标"),shaped("a","assistant",text,"u")];
+
+test("去重指纹与改动前一致：取所选轮次的完整内容，截断只作用于送给模型的上下文",async()=>{
+  await ensureProjectionPolicy();
+  const snapshot=recentSnapshot({session:{title:"原名"},messages:baselineMixed},"D:/fixture");
+  assert.equal(snapshot.fingerprint,BASELINE_FINGERPRINTS.mixed);
+  // 截断预算只影响上下文，不影响指纹。
+  assert.equal(recentSnapshot({session:{title:"原名"},messages:baselineMixed},"D:/fixture",{assistantMaxChars:5,assistantHeadPercent:40}).fingerprint,BASELINE_FINGERPRINTS.mixed);
+  // 长回复只改被首尾截掉的中段：指纹要变，上下文不变。
+  const before=recentSnapshot({session:{title:"原名"},messages:underUser(longReply)},"D:/fixture");
+  const after=recentSnapshot({session:{title:"原名"},messages:underUser(changedMiddle)},"D:/fixture");
+  assert.notEqual(after.fingerprint,before.fingerprint);
+  assert.deepEqual(after.context,before.context);
+});
+
+test("同一条真人消息下只改了被截掉的中段：照常命名，不返回 unchanged",async()=>{
+  await ensureProjectionPolicy();
+  const before=recentSnapshot({session:{title:"原名"},messages:underUser(longReply)},"D:/fixture");
+  const box=namingBox();box.snapshot=recentSnapshot({session:{title:"原名"},messages:underUser(changedMiddle)},"D:/fixture");
+  // 上一次成功命名保存的基线：标题与最近真人消息都没变，只有回复的中段变了。
+  const result=await runNaming({backend:box.backend,selection,state:{lastUserId:"u",lastTitle:"原名",lastFingerprint:before.fingerprint},apply:true});
+  assert.equal(result.status,"renamed");assert.equal(box.generations,1);
+});
+
 test("正文摘要只统计最近三轮的真人消息与挂在真人消息下的助手正文，通知触发的回复不计入",async()=>{
   await ensureProjectionPolicy();
   const m=(id,role,text,parentID,extra={})=>({info:{id,role,parentID,...extra},parts:[{type:"text",text},{type:"reasoning",text:"不交给命名模型"}]});
@@ -339,7 +373,8 @@ function legacySnapshot({session,messages},workspacePath) {
     {role:"user",text:t.user.slice(0,1200)},
     ...t.assistant.length?[{role:"assistant",text:truncate(t.assistant.join("\n"))}]:[]
   ]}));
-  const signature={policy:1,activeIds:active.map(m=>m.info.id),originalGoal:effective[0]?.user??"",recent};
+  // 去重指纹取所选轮次的完整内容；上面的截断只用于送给模型的上下文
+  const signature={policy:1,activeIds:active.map(m=>m.info.id),originalGoal:effective[0]?.user??"",recent:selected};
   return {
     title:session.title,taskType:session.taskType,
     fingerprint:createHash("sha256").update(JSON.stringify(signature)).digest("hex"),

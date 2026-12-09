@@ -122,7 +122,9 @@ function summarize({session,workspacePath,config,active,turns}) {
     {role:"user",text:t.user.slice(0,1200)},
     ...t.assistant.length?[{role:"assistant",text:truncate(t.assistant.join("\n"))}]:[]
   ]}));
-  const signature={policy:1,activeIds:active.map(m=>m.info.id),originalGoal:effective[0]?.user??"",recent};
+  // 去重指纹取所选轮次的完整内容，截断只作用于送给模型的上下文；形状与改动前一致，
+  // 状态里已保存的指纹仍可比。快速退出另用只含真人消息与直接回复的正文摘要。
+  const signature={policy:1,activeIds:active.map(m=>m.info.id),originalGoal:effective[0]?.user??"",recent:selected.map(t=>({id:t.id,user:t.user,assistant:t.assistant}))};
   return {
     title:session.title,
     taskType:session.taskType,
