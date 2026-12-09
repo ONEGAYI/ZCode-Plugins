@@ -1,8 +1,12 @@
 // local-only 补丁 CLI（LO-02，Close #145）
-// 子命令：status / prepare / apply / restore。每步返回真实退出码，失败明确报因，不吞错。
+// 子命令：status / prepare / apply / restore / forget。每步返回真实退出码，失败明确报因，不吞错。
 //
 // 形态（已定决策·完全短路方案）：prepare 只读目标并生成候选 asar；apply 在目标进程退出后
 // 备份→验证→替换→记录；restore 按记录恢复并核对摘要。运行实例检查发现进程即失败，不强退。
+//
+// 跨版本残留（#247）：状态记录与原版备份不在上游安装清单里，自更新或卸载重装后会留在安装
+// 目录并挡住新包的选档。forget 是它们唯一的清理入口：默认预演，加 --yes 才删除，且只在当前
+// app.asar 是已登记原版时可用；不清理时 apply 与 restore 照旧拒绝，任何命令都不自动删除。
 //
 // 系统边界（exe 版本读取、fuse wire 读取、进程枚举）以参数注入，契约测试注入替身后
 // 不启动真进程、不碰真实安装目录；默认边界使用 PowerShell（与 lab.mjs 同法）。
@@ -292,6 +296,89 @@ function validateMetadata(value, type) {
   }
 }
 
+// ---------- 跨版本残留 ----------
+//
+// 状态记录与原版备份不在上游安装清单里：上游自更新会原样留下它们，4.2.0 起 Windows 卸载
+// 按安装清单清理，清单外的文件同样保留。换包之后旧记录不再对应任何当前文件，却会挡住选档。
+// 只有当前 app.asar 是已登记原版时，它们才是可清理的残留；其余情形维持原有拒绝分类。
+
+// 判定安装目录里的状态/备份是否为残留。返回 null 表示记录属于当前包。
+async function inspectStale({ actual, state, profiles, platform, asarPath }) {
+  const currentSha = String(actual.appAsarSha256).toLowerCase();
+  const byCurrent = selectProfile({ actual, profiles, platform });
+  const installedOriginal = byCurrent.ok && String(byCurrent.profile.packageIdentity.appAsarSha256).toLowerCase() === currentSha;
+  const { backup, state: statePath } = statePathsFor(asarPath);
+  const base = { installedExeFileVersion: actual.exeFileVersion, byCurrentCode: byCurrent.ok ? null : byCurrent.code, backupPath: backup, statePath };
+  if (state) {
+    const recordedOriginal = String(state.originalAsarSha256).toLowerCase();
+    const recordedPatched = String(state.patchedAsarSha256).toLowerCase();
+    // 当前包就是记录的原版或补丁版（含同版本卸载重装）：记录有效。
+    if (currentSha === recordedOriginal || currentSha === recordedPatched) return null;
+    // exe 版本没变、当前包也不是已登记原版：同版本被外部改写，属于冲突，不提供清理。
+    const packageChanged = state.targetExeFileVersion !== actual.exeFileVersion || installedOriginal;
+    const backupExists = await exists(backup);
+    return {
+      ...base,
+      kind: packageChanged ? 'stale_state' : 'foreign_state',
+      recordedExeFileVersion: state.targetExeFileVersion,
+      recordedPatchVersion: state.patchVersion,
+      recordedProfileId: state.profileId ?? null,
+      backup: backupExists
+        ? { exists: true, matchesRecorded: String(await sha256File(backup)).toLowerCase() === recordedOriginal }
+        : { exists: false, matchesRecorded: false },
+      cleanupAvailable: packageChanged && installedOriginal,
+      reason: installedOriginal ? null : packageChanged
+        ? '当前 app.asar 不是已登记的原版包；等待该版本适配后再清理'
+        : '当前 app.asar 既不是记录的原版也不是补丁版（被其它工具改写），请人工核对',
+    };
+  }
+  if (!(await exists(backup)) || !byCurrent.ok) return null;
+  // 没有状态却留着备份：等于当前原版时 apply 可直接复用，否则它只会挡住 apply。
+  const backupSha = String(await sha256File(backup)).toLowerCase();
+  if (backupSha === currentSha) return null;
+  const registered = profiles.some(p => p.platform === platform && String(p.packageIdentity.appAsarSha256).toLowerCase() === backupSha);
+  return {
+    ...base,
+    kind: 'orphan_backup',
+    recordedExeFileVersion: null,
+    recordedPatchVersion: null,
+    recordedProfileId: null,
+    backup: { exists: true, matchesRecorded: false },
+    cleanupAvailable: registered,
+    reason: registered ? null : '备份摘要不属于任何已登记原版；请人工核对后处理',
+  };
+}
+
+// 残留的对外报告。kind：stale_state（换过包）、foreign_state（同版本被外部改写）、orphan_backup（只剩备份）。
+function staleReport(stale) {
+  if (!stale) return null;
+  return {
+    kind: stale.kind,
+    recordedExeFileVersion: stale.recordedExeFileVersion,
+    recordedPatchVersion: stale.recordedPatchVersion,
+    recordedProfileId: stale.recordedProfileId,
+    installedExeFileVersion: stale.installedExeFileVersion,
+    backup: stale.backup,
+    cleanupAvailable: stale.cleanupAvailable,
+    reason: stale.reason,
+    ...(stale.cleanupAvailable
+      ? { hint: '执行 forget --target <安装目录> 预演将删除的文件；确认后加 --yes。清理不改动 app.asar，之后按全新 prepare → apply 重新打补丁' }
+      : {}),
+  };
+}
+
+// 失败时的对外回执：保持原有分类与文案，只在存在残留时补上处置提示。
+function refusal(inspected, prefix = '') {
+  const stale = inspected.stale;
+  const advice = !stale ? ''
+    : stale.cleanupAvailable
+      ? `；检测到升级遗留的补丁状态（记录 ${stale.recordedExeFileVersion}），当前包是已登记原版：先执行 forget 清理（默认预演，加 --yes 删除），再重新 prepare`
+      : `；补丁状态与当前包不符，不提供自动清理：${stale.reason}`;
+  return { ok: false, code: inspected.code, reason: prefix + inspected.reason + advice, ...(stale ? { staleState: staleReport(stale) } : {}) };
+}
+
+// 目标识别：解析当前包身份、读取状态记录、按“状态里的原包身份”选档，并判定记录是否为跨版本残留。
+// 返回值带内部字段（stale、路径）；对外回执一律经 refusal() 或由各子命令自行组装。
 async function inspectTarget(targetDir, { profiles, platform, resolveIdentity, requireState = false }) {
   const asarPath = join(targetDir, ...TARGET_LAYOUT.appAsarRelativePath.split('/'));
   const exePath = join(targetDir, TARGET_LAYOUT.exeName);
@@ -300,14 +387,15 @@ async function inspectTarget(targetDir, { profiles, platform, resolveIdentity, r
   catch (error) { return { ok: false, code: 'unsupported_package', reason: `目标身份解析失败：${error.message}` }; }
   let state;
   try { state = await readState(asarPath); }
-  catch (error) { return { ok: false, code: 'invalid_metadata', reason: `状态记录读取失败：${error.message}` }; }
-  if (requireState && !state) return { ok: false, code: 'backup_missing', reason: '缺少本工具的补丁状态记录，拒绝盲恢复' };
-  return { ...selectProfile({ actual, state, profiles, platform }), actual, state, asarPath, exePath };
+  catch (error) { return { ok: false, code: 'invalid_metadata', reason: `状态记录读取失败：${error.message}`, actual }; }
+  const stale = await inspectStale({ actual, state, profiles, platform, asarPath });
+  if (requireState && !state) return { ok: false, code: 'backup_missing', reason: '缺少本工具的补丁状态记录，拒绝盲恢复', actual, state, asarPath, exePath, stale };
+  return { ...selectProfile({ actual, state, profiles, platform }), actual, state, asarPath, exePath, stale };
 }
 
 // ---------- 子命令 ----------
 
-// status：报告原版/已 patch/未知、备份可用性、fuse 前置检查。只读。
+// status：报告原版/已 patch/未知、备份可用性、fuse 前置检查与跨版本残留。只读。
 export async function patchStatus({
   targetDir,
   profiles = PATCH_PROFILES,
@@ -317,11 +405,15 @@ export async function patchStatus({
 }) {
   targetDir = resolve(targetDir);
   const inspected = await inspectTarget(targetDir, { profiles, platform, resolveIdentity });
-  if (!inspected.ok) {
-    if (!inspected.actual || inspected.code === 'invalid_metadata') return inspected;
-    return { ok: true, supported: false, patchState: inspected.state ? 'conflict' : 'unknown', package: inspected.actual, mismatches: [inspected.reason] };
+  if (!inspected.actual || inspected.code === 'invalid_metadata') return refusal(inspected);
+  const { actual, state, stale, asarPath, exePath } = inspected;
+  if (!inspected.ok && !stale?.cleanupAvailable) {
+    return { ok: true, supported: false, patchState: state ? 'conflict' : 'unknown', package: actual, mismatches: [inspected.reason], staleState: staleReport(stale) };
   }
-  const { actual, state, profile, asarPath, exePath } = inspected;
+  // 可清理的残留只是挡住了选档：按当前安装包重新选档并照常报告，残留单列。
+  const profile = inspected.ok ? inspected.profile : selectProfile({ actual, profiles, platform }).profile;
+  // 来自另一个包的状态不属于当前包，后续判断按“没有有效状态”处理。
+  const activeState = stale?.kind === 'stale_state' ? null : state;
   const packageIdentity = profile.packageIdentity;
   const fuse = await readFuses(exePath);
   const { backup } = statePathsFor(asarPath);
@@ -330,20 +422,20 @@ export async function patchStatus({
   let patchState = 'unknown';
   let patchInfo = null;
   if (currentSha === originalSha) patchState = 'original';
-  else if (state && currentSha === String(state.patchedAsarSha256).toLowerCase()) {
+  else if (activeState && currentSha === String(activeState.patchedAsarSha256).toLowerCase()) {
     patchState = 'patched';
     patchInfo = {
-      patchVersion: state.patchVersion,
+      patchVersion: activeState.patchVersion,
       // 工具版本高于已应用补丁版本时提示可升级（apply 会自动 restore→re-apply）。
-      ...(state.patchVersion < profile.patchVersion
+      ...(activeState.patchVersion < profile.patchVersion
         ? { upgradeAvailable: profile.patchVersion }
         : {}),
     };
-  } else if (state) patchState = 'conflict';
+  } else if (activeState) patchState = 'conflict';
   let backupInfo = null;
   if (await exists(backup)) {
     const backupSha = String(await sha256File(backup)).toLowerCase();
-    const expectedBackupSha = state ? String(state.originalAsarSha256).toLowerCase() : originalSha;
+    const expectedBackupSha = activeState ? String(activeState.originalAsarSha256).toLowerCase() : originalSha;
     backupInfo = { exists: true, sha256: backupSha, matchesOriginal: backupSha === expectedBackupSha };
   } else {
     backupInfo = { exists: false, sha256: null, matchesOriginal: false };
@@ -363,6 +455,7 @@ export async function patchStatus({
     backup: backupInfo,
     fuse: { ...fuse, blockingPatch: fuse.ok && fuse.asarIntegrityValidation === 'ENABLE' ? 'fuse_validation_enabled' : null },
     stateFile: state,
+    staleState: staleReport(stale),
   };
 }
 
@@ -380,7 +473,7 @@ export async function patchPrepare({
   targetDir = resolve(targetDir);
   outDir = resolve(outDir);
   const inspected = await inspectTarget(targetDir, { profiles, platform, resolveIdentity });
-  if (!inspected.ok) return inspected;
+  if (!inspected.ok) return refusal(inspected);
   const { actual, state, profile, asarPath, exePath } = inspected;
   const packageIdentity = profile.packageIdentity;
   // v1→v2 升级入口（LO-03）：目标已是本工具旧版本补丁且备份完好时，从备份（原版字节）提取
@@ -473,7 +566,7 @@ export async function patchApply({
   targetDir = resolve(targetDir);
   candidateDir = resolve(candidateDir);
   const inspected = await inspectTarget(targetDir, { profiles, platform, resolveIdentity });
-  if (!inspected.ok) return { ...inspected, reason: `目标包不匹配（准备后被升级或其它工具修改）：${inspected.reason}` };
+  if (!inspected.ok) return refusal(inspected, '目标包不匹配（准备后被升级或其它工具修改）：');
   let { actual } = inspected;
   const { profile, state: previous, asarPath, exePath } = inspected;
   const { backup, state: statePath } = statePathsFor(asarPath);
@@ -671,7 +764,7 @@ export async function patchRestore({
 }) {
   targetDir = resolve(targetDir);
   const inspected = await inspectTarget(targetDir, { profiles, platform, resolveIdentity, requireState: true });
-  if (!inspected.ok) return inspected;
+  if (!inspected.ok) return refusal(inspected);
   const { actual, state, profile, asarPath, exePath } = inspected;
   const { backup, state: statePath } = statePathsFor(asarPath);
   if (actual.exeFileVersion !== state.targetExeFileVersion) {
@@ -730,6 +823,69 @@ export async function patchRestore({
   return { ok: true, profileId: profile.id, restoredAsarSha256: restoredSha, note: '已恢复原版摘要并清理状态与备份' };
 }
 
+// forget：清理跨版本残留的状态记录与原版备份（#247）。默认只预演，--yes 才删除。
+// 只处理“当前 app.asar 是已登记原版”的残留，从不改动 app.asar；摘要与记录不符的备份保留并报人工核对。
+export async function patchForget({
+  targetDir,
+  yes = false,
+  profiles = PATCH_PROFILES,
+  platform = process.platform,
+  resolveIdentity = resolvePackageIdentityFromDisk,
+}) {
+  targetDir = resolve(targetDir);
+  const inspected = await inspectTarget(targetDir, { profiles, platform, resolveIdentity });
+  if (!inspected.actual || inspected.code === 'invalid_metadata') return refusal(inspected);
+  const stale = inspected.stale;
+  if (!stale) {
+    return {
+      ok: false,
+      code: 'no_stale_state',
+      reason: '没有可清理的残留：状态记录与备份都属于当前安装包，或安装目录里没有本工具留下的文件',
+      staleState: null,
+    };
+  }
+  if (!stale.cleanupAvailable) {
+    return {
+      ok: false,
+      code: stale.byCurrentCode === 'unsupported_package' ? 'unsupported_package' : 'digest_mismatch',
+      reason: `拒绝清理：${stale.reason}`,
+      staleState: staleReport(stale),
+    };
+  }
+  const plan = [];
+  if (stale.kind === 'stale_state') {
+    // 状态先删、备份后删：中途失败时剩下的备份仍能被下次 forget 识别为孤儿备份。
+    plan.push({ path: stale.statePath, remove: true });
+    if (stale.backup.exists) {
+      // 备份只有确实是我们记录的那个原版时才删；被改写过就留给人工核对。
+      plan.push(stale.backup.matchesRecorded
+        ? { path: stale.backupPath, remove: true }
+        : { path: stale.backupPath, remove: false, reason: '备份摘要与状态记录的原版摘要不符，请人工核对后处理' });
+    }
+  } else {
+    plan.push({ path: stale.backupPath, remove: true });
+  }
+  const toRemove = plan.filter(item => item.remove).map(item => item.path);
+  const toKeep = plan.filter(item => !item.remove).map(({ path, reason }) => ({ path, reason }));
+  const outcome = toKeep.length
+    ? { ok: false, code: 'digest_mismatch', reason: `${toKeep.length} 个残留文件无法自动清理，已列入保留清单，请人工核对` }
+    : { ok: true };
+  if (!yes) {
+    return { ...outcome, dryRun: true, kind: stale.kind, wouldRemove: toRemove, wouldKeep: toKeep, note: '预演未改动任何文件；确认清单后加 --yes 执行删除' };
+  }
+  const removed = [];
+  for (const [index, path] of toRemove.entries()) {
+    try {
+      await rm(path, { force: true });
+      removed.push(path);
+    } catch (error) {
+      const untouched = toRemove.slice(index).map(item => ({ path: item, reason: '前一个文件删除失败，本次未处理' }));
+      return { ok: false, code: 'write_failed', reason: `删除失败：${path}：${error.message}`, dryRun: false, removed, kept: [...toKeep, ...untouched] };
+    }
+  }
+  return { ...outcome, dryRun: false, removed, kept: toKeep };
+}
+
 // ---------- CLI ----------
 
 function parseArgs(argv) {
@@ -779,7 +935,12 @@ export async function main(argv) {
     report(result);
     return result.ok ? EXIT_CODES.ok : EXIT_CODES[result.code] ?? EXIT_CODES.internal;
   }
-  console.error('用法：node local-only/patch.mjs <status|prepare|apply|restore> --target <安装目录> [--out <候选目录>] [--candidate <候选目录>]');
+  if (command === 'forget') {
+    const result = await patchForget({ targetDir: values.target, yes: values.yes === true });
+    report(result);
+    return result.ok ? EXIT_CODES.ok : EXIT_CODES[result.code] ?? EXIT_CODES.internal;
+  }
+  console.error('用法：node local-only/patch.mjs <status|prepare|apply|restore|forget> --target <安装目录> [--out <候选目录>] [--candidate <候选目录>] [forget 加 --yes 才删除]');
   return EXIT_CODES.usage;
 }
 

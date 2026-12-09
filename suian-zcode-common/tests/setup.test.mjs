@@ -79,6 +79,7 @@ function Invoke-PatchCli {
             'resolve_fail' { return [pscustomobject]@{ ok=$false; exitCode=10; code='unsupported_package'; reason='目标身份解析失败：目标目录缺少必需文件' } }
             'patched' { return [pscustomobject]@{ ok=$true; exitCode=0; supported=$true; patchState='patched'; patchInfo=[pscustomobject]@{patchVersion=2}; package=[pscustomobject]@{exeFileVersion='3.16.2.8769'; appAsarSha256='patched-digest'; appAsarBytes=1}; backup=[pscustomobject]@{exists=$true; sha256='original-digest'; matchesOriginal=$true} } }
             'upgrade' { return [pscustomobject]@{ ok=$true; exitCode=0; supported=$true; patchState='patched'; patchInfo=[pscustomobject]@{patchVersion=1; upgradeAvailable=2}; package=[pscustomobject]@{exeFileVersion='3.16.2.8769'; appAsarSha256='v1-digest'; appAsarBytes=1}; backup=[pscustomobject]@{exists=$true; sha256='original-digest'; matchesOriginal=$true} } }
+            'stale' { return [pscustomobject]@{ ok=$true; exitCode=0; supported=$true; patchState='original'; staleState=[pscustomobject]@{kind='stale_state'; recordedExeFileVersion='4.1.2.11125'; recordedPatchVersion=3; installedExeFileVersion='4.2.0.11320'; backup=[pscustomobject]@{exists=$true; matchesRecorded=$true}; cleanupAvailable=$true; hint='执行 forget 预演'}; package=[pscustomobject]@{exeFileVersion='4.2.0.11320'; appAsarSha256='4.2.0-original'; appAsarBytes=1}; backup=[pscustomobject]@{exists=$true; sha256='4.1.2-original'; matchesOriginal=$false} } }
             default { return [pscustomobject]@{ ok=$true; exitCode=0; supported=$true; patchState='original'; package=[pscustomobject]@{exeFileVersion='3.16.2.8769'; appAsarSha256='1f96-original'; appAsarBytes=341334118}; backup=[pscustomobject]@{exists=$false; sha256=$null; matchesOriginal=$false} } }
         }
     }
@@ -1300,6 +1301,73 @@ console.log(JSON.stringify(receipt));
   assert.equal(receipt.applied, 'applied', '升级真实发生，回执不得伪装 already');
   assert.equal(receipt.activated, true);
   assert.equal(await readFile(join(f.root, '.zcode', 'local-only.flag'), 'utf8'), 'D:\\ws\r\n', '开关激活写入工作区');
+});
+
+test('升级遗留的补丁状态让 local-only 预检停下并给出清理入口：不准备候选、不写配置、不自动删除', { skip: process.platform !== 'win32' }, async t => {
+  const f = await fixture(t, { patch_stub: 'stale' });
+  await assert.rejects(f.run('Install', { ...loInstallOptions, localOnlyDataRoot: f.root }), error => {
+    // PowerShell 会把长错误消息按固定列宽硬折行，版本号可能被拆到两行；先去掉换行再核对关键信息的先后顺序。
+    const text = String(error.stderr ?? error.message).replace(/\s*\r?\n\s*/g, '');
+    assert.match(text, /preflight stopped.*4[.]1[.]2[.]11125.*4[.]2[.]0[.]11320.*Nothing was changed.*forget --target.*--yes/);
+    return true;
+  });
+  await assert.rejects(stat(join(f.dataDir, 'config.json')), { code: 'ENOENT' });
+  const state = await f.state();
+  assert.equal(state.registrations + state.starts + state.shutdowns + state.broadcasts.length, 0, '拒绝发生在任何写入之前');
+  assert.deepEqual(state.patch_calls, [['status', '--target', 'D:\\fake\\ZCode']], '只做只读预检，不调用 prepare，更不调用 forget');
+  const status = await f.run('Status', { zcodeInstallDir: 'D:\\fake\\ZCode' });
+  assert.equal(status.local_only_patch.patchState, 'original');
+  assert.equal(status.local_only_patch.staleState.kind, 'stale_state');
+  assert.equal(status.local_only_patch.staleState.cleanupAvailable, true);
+});
+
+test('外部 apply 命令遇到升级遗留的补丁状态时拒绝并提示清理；外部 restore 命令照常恢复网关模式并标注残留', { skip: process.platform !== 'win32' }, async t => {
+  const f = await fixture(t, { patch_stub: 'original' });
+  const installed = await f.run('Install', { ...loInstallOptions, localOnlyDataRoot: f.root });
+  const staleStatus = { ok: true, supported: true, patchState: 'original', staleState: { kind: 'stale_state', recordedExeFileVersion: '4.1.2.11125', installedExeFileVersion: '4.2.0.11320', backup: { exists: true, matchesRecorded: true }, cleanupAvailable: true }, package: { exeFileVersion: '4.2.0.11320', appAsarSha256: '4.2.0-original' }, backup: { exists: true, sha256: '4.1.2-original', matchesOriginal: false } };
+  // 真实执行生成的外部脚本：node 保持真实，只把补丁 CLI 换成桩（status 回执为升级后残留）。
+  const callsFile = join(f.root, 'stale-patch-calls.log');
+  const stubCli = join(f.root, 'stale-patch-cli.mjs');
+  await writeFile(stubCli, `import { appendFileSync } from 'node:fs';
+const callsFile = ${JSON.stringify(callsFile)};
+const command = process.argv[2];
+appendFileSync(callsFile, JSON.stringify(command) + '\\n');
+console.log(JSON.stringify(command === 'status' ? ${JSON.stringify(staleStatus)} : { ok: false, code: 'internal', reason: 'stub: setup must not run ' + command }));
+`);
+  const runScript = async (script, name) => {
+    const generated = await readFile(script, 'utf8');
+    const injected = generated.replace(/^(\$patchCli = ')[^']*(')$/m, (m, head, tail) => head + stubCli + tail);
+    assert.notEqual(injected, generated, '测试注入点命中：外部脚本内嵌的补丁 CLI 路径');
+    const harness = join(f.root, name);
+    await writeFile(harness, injected);
+    return nativeExec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', harness], { windowsHide: true })
+      .then(result => ({ code: 0, ...result }), error => ({ code: error.code, stdout: error.stdout ?? '', stderr: error.stderr ?? '' }));
+  };
+
+  // apply 脚本不会再调用 setup.ps1，可以脱离 fixture 直接执行；下面再加一道断言守住这个前提。
+  assert.doesNotMatch(await readFile(installed.local_only.apply_script, 'utf8'), /-Action (Restart|Install|Remove|Status)/);
+  const apply = await runScript(installed.local_only.apply_script, 'stale-apply-run.ps1');
+  assert.equal(apply.code, 11, '残留目标按摘要不符的退出码拒绝');
+  assert.match(apply.stdout, /REFUSED: stale patch state[\s\S]*4\.1\.2\.11125[\s\S]*forget --target[\s\S]*--yes/);
+  assert.match(apply.stdout, /Nothing was changed/);
+  await assert.rejects(stat(join(f.root, '.zcode', 'local-only.flag')), { code: 'ENOENT' }, '拒绝时不激活开关');
+
+  const flagPath = join(f.root, '.zcode', 'local-only.flag');
+  await mkdir(dirname(flagPath), { recursive: true });
+  await writeFile(flagPath, 'D:\\ws\r\n');
+  // restore 脚本内部会再调用 setup.ps1（切回 relay）：必须经 fixture 包装执行以替换系统边界，不得直接运行。
+  const restoreGenerated = await readFile(installed.local_only.restore_script, 'utf8');
+  assert.match(restoreGenerated, /-Action Restart/, '还原脚本会调用 setup.ps1，下面的执行方式必须保持 fixture 包装');
+  const restoreHarness = join(f.root, 'stale-restore-run.ps1');
+  await writeFile(restoreHarness, restoreGenerated.replace(/^(\$patchCli = ')[^']*(')$/m, (m, head, tail) => head + stubCli + tail));
+  const receipt = await f.run('Status', { setupScript: restoreHarness });
+  assert.equal(receipt.ok, true);
+  assert.equal(receipt.restored, 'already_original');
+  assert.equal(receipt.stale_patch_state, 'stale_state', '回执标注安装目录里仍有残留');
+  assert.equal(receipt.gateway_mode, 'relay');
+  assert.equal(JSON.parse(await readFile(join(f.dataDir, 'config.json'), 'utf8')).mode, 'relay');
+  const calls = (await readFile(callsFile, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(calls, ['status', 'status'], '两个外部命令都只做只读核对：不 apply、不 restore、不 forget');
 });
 
 test('完整还原外部命令在恢复应用后恢复 relay 配置，原版重试同样完成模式恢复', { skip: process.platform !== 'win32' }, async t => {
