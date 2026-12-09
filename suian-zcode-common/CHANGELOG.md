@@ -49,6 +49,8 @@ local-only 新增 Windows x64 ZCode `4.2.0.11320` 适配，并为 Desktop 自升
 
 > **使用说明**：升级 common 不会改写 ZCode。Desktop 自升级或卸载重装后，若 setup 的 local-only 预检提示有可清理的旧补丁状态，先运行补丁工具的 `forget` 预演并核对清单，确认后加 `--yes` 清理，再重新 setup；`forget` 从不改动 `app.asar`。
 
+> **发布验证**：在候选提交 `95d9bfd` 上四个包各运行一次 `npm test`，共 992 项（side-editor 未含 `test:browser`）；其中 3 项时限很短的子进程用例在四包并行时超时，低负载下重跑所在的两个测试文件全部通过，所在模块本轮没有改动。插件 ZIP 与 Windows x64 四插件离线包已通过匿名下载核验。隔离数据根验收：用随包 `zcode.cjs` 从离线包安装四插件，版本、启用状态与依赖检查通过；已安装的 common 对本机 `4.2.0.11320` 原包只读选档正确，`forget` 预演返回 `no_stale_state`。未在日常宿主应用补丁，未在真实经历过自更新的安装目录上验证。
+
 ## [0.11.2] - 2026-12-04
 
 修复非 Windows 平台运行依赖完整性检查 Hook 时的错误通知路径，并强化 Linux SSH 远端接入的公共安装引导。
