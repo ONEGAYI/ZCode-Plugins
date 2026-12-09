@@ -19,6 +19,7 @@
     "treeShaking": true,
     "minify": true,
     "sourceModified": false,
+    "sourceVerified": "git",
     "entry": "vendor-build/conversation-wire.entry.ts",
     "entryInput": {
       "via": "stdin",

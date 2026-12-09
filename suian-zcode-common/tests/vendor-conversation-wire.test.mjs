@@ -191,6 +191,7 @@ test('清单自洽：输入按 git blob 口径登记，产物摘要与 banner �
   if (artifact.length !== manifest.outputBytes) problems.push(`产物 ${artifact.length} 字节与清单 outputBytes ${manifest.outputBytes} 不一致`);
   const bannerRef = /^\/\/ Generated from zai-org\/ZCode ([0-9a-f]{40});/.exec(artifact.toString('utf8').slice(0, 256))?.[1];
   if (bannerRef !== manifest.ref) problems.push(`banner 提交号 ${bannerRef ?? '缺失'} 与清单 ref 不一致`);
+  if (manifest.build?.sourceVerified !== 'git') problems.push('清单没有记为经 Git 核实（build.sourceVerified 应为 git）');
   if (JSON.stringify([...(manifest.entryExports ?? [])].sort()) !== JSON.stringify(Object.keys(wire).sort())) problems.push('清单 entryExports 与导出面不一致');
   assert.deepEqual(problems, []);
 });
