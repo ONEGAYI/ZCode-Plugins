@@ -104,7 +104,7 @@ ZCode-Plugins/
 │   ├── toast-action.mjs    # Toast 按钮协议入口：重扫→复制修复提示词→打开 ZCode
 │   ├── log-rotate.mjs      # jsonl 事件日志按天滚动、行内嵌版本与 7 天写入点自清理（Toast 执行器为单文件快照，内联等价实现）
 │   ├── toast-runtime.mjs / toast-executor.mjs # 缓存外共享 Toast 稳定运行时与自包含执行器（PKG-06）
-│   ├── local-only/         # LO 隔离 lab 与补丁 CLI；profiles.mjs / profiles/ 按包身份自动路由并保留旧档案，patch-env.mjs 管理通用约定，patch.mjs 提供 status/prepare/apply/restore；网关字节不改
+│   ├── local-only/         # LO 隔离 lab 与补丁 CLI；profiles.mjs / profiles/ 按包身份自动路由并保留旧档案，patch-env.mjs 管理通用约定，patch.mjs 提供 status/prepare/apply/restore/forget，forget 清理跨版本残留（默认预演）；网关字节不改
 │   ├── vendor/             # 固定协议／投影及官方V4 decoder；保留来源和独立许可
 │   ├── vendor-build/       # conversation-wire 的重建工具：入口垫片经 stdin 送入、源码树只读，脚本以固定 esbuild 选项构建并生成清单，构建源须与 --ref 所指提交的 blob 逐条相符（不在 Git 仓库内默认拒绝），--check 只读核对；需独立工具链，不进发布目录
 │   └── skills/             # setup / configuration / debug
