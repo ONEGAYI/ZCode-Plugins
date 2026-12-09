@@ -81,7 +81,9 @@ function activeMessages(messages,revert) {
 
 const visibleText=message=>message.parts.filter(p=>p.type==="text"&&!p.ignored&&!p.synthetic).map(p=>p.text).join("").trim();
 const notificationSource=message=>[message.info.source,message.info.metadata?.source,message.info.semantics?.source,...message.parts.map(p=>p.metadata?.source)].includes("task_notification");
-const isNotification=(message,text)=>notificationSource(message)||text.trimStart().startsWith("<task-notification>");
+// 通知的识别沿用改动前的规则：来源字段，或正文开头的标签。看标签时不排除标了 synthetic 的文本分片，
+// 旧格式通知的正文只标在分片上；用于命名上下文的可见正文仍由 visibleText 过滤。
+const isNotification=message=>notificationSource(message)||message.parts.filter(p=>p.type==="text"&&!p.ignored).map(p=>p.text??"").join("").trimStart().startsWith("<task-notification>");
 // 真人轮次与后台通知的归属。逐条遍历时为每条助手消息记下“此刻”可归属的轮次，
 // 与正文何时取回无关；同一消息在裁剪结果里重复出现时也保持逐条遍历的结果。
 // direct 是直接挂在真人消息下的回复，assistant 另含通知触发的回复。
@@ -92,7 +94,7 @@ function userTurns(active,look) {
       const {policy,text}=look(message);
       if(policy==="realUserInput") {
         const turn={id:message.info.id,user:text,direct:[],assistant:[]};users.push(turn);byUser.set(turn.id,turn);
-      } else if(policy==="providerContextOnly"&&isNotification(message,text)) {
+      } else if(policy==="providerContextOnly"&&isNotification(message)) {
         const prior=[...users].reverse().find(turn=>turn.user);
         if(prior)notificationParents.set(message.info.id,prior);
       }

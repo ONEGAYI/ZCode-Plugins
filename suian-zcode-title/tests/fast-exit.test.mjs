@@ -127,9 +127,10 @@ test("成功后把最近三轮正文摘要存进状态",async()=>{
   assert.equal(box.state.lastUserId,"u3");
 });
 
-// 改动前（dev e49954f0）的 recentSnapshot 在下面这组固定输入上算出的去重指纹，用来锁住指纹口径。
+// 改动前（dev e49954f0）的 recentSnapshot 在下面两组固定输入上算出的去重指纹，用来锁住指纹口径。
 const BASELINE_FINGERPRINTS={
   mixed:"9ad9fdfa5fa5106448e24b127e1a5ea51f8a41e6b76d3d450ff2f6f163bdde1f",
+  legacyNotice:"b1743d6772c7d24e45ef27a540261a1933845de0a81f0fc4810aab19987f66ce",
 };
 const shaped=(id,role,text,parentID,extra={},parts=[{type:"text",text}])=>({info:{id,role,parentID,...extra},parts});
 const baselineMixed=[
@@ -159,6 +160,15 @@ test("同一条真人消息下只改了被截掉的中段：照常命名，不�
   // 上一次成功命名保存的基线：标题与最近真人消息都没变，只有回复的中段变了。
   const result=await runNaming({backend:box.backend,selection,state:{lastUserId:"u",lastTitle:"原名",lastFingerprint:before.fingerprint},apply:true});
   assert.equal(result.status,"renamed");assert.equal(box.generations,1);
+});
+
+test("旧格式通知只靠正文标签时，其可见回复仍进入完整命名上下文，指纹与改动前一致",async()=>{
+  await ensureProjectionPolicy();
+  // 文本分片自身标了 synthetic，消息没有来源字段：通知的识别只能靠正文开头的标签。
+  const messages=[shaped("u","user","目标"),shaped("n","user","",null,{},[{type:"text",text:"<task-notification>内部结果</task-notification>",synthetic:true}]),shaped("an","assistant","任务结果汇报","n")];
+  const snapshot=recentSnapshot({session:{title:"原名"},messages},"D:/fixture");
+  assert.deepEqual(snapshot.context.recent_turns[0].messages,[{role:"user",text:"目标"},{role:"assistant",text:"任务结果汇报"}]);
+  assert.equal(snapshot.fingerprint,BASELINE_FINGERPRINTS.legacyNotice);
 });
 
 test("正文摘要只统计最近三轮的真人消息与挂在真人消息下的助手正文，通知触发的回复不计入",async()=>{
@@ -428,7 +438,8 @@ test("随机消息序列下轻量探测与完整读取一致：乱序、回退�
         case 4:parents.push(add("user",'<system-reminder source="goal-continuation">继续</system-reminder>',null));break;
         case 5:parents.push(add("user","Workspace rewind applied.",null));break;
         case 6:notices.push(add("user","<task-notification>后台任务完成</task-notification>",null,{synthetic:true,source:"task_notification"}));break;
-        case 7:notices.push(add("user","<task-notification>旧版通知</task-notification>",null,{synthetic:true}));break;
+        // 一半在消息上标 synthetic，一半只在文本分片上标（旧格式，识别只能靠正文开头的标签）
+        case 7:notices.push(random()<0.5?add("user","<task-notification>旧版通知</task-notification>",null,{synthetic:true}):add("user","",null,{},[{type:"text",text:"<task-notification>旧版通知</task-notification>",synthetic:true}]));break;
         case 8:notices.push(add("user","<subagent-notification>子代理完成</subagent-notification>",null,{synthetic:true}));break;
         case 9:{const notice1=add("user",rewindNotice,null,{synthetic:true,source:"rewind"});notices.push(notice1);rewinds.push(notice1);break;}
         case 10:add("user","内部提醒",null,{semantics:{origin:"agent_runtime",uiVisibility:"hidden"}});break;
