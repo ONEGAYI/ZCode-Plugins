@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-local-only 新增 Windows x64 ZCode `4.2.0.11320` 适配，并为 Desktop 自升级或卸载重装后挡住新包的旧补丁状态补上清理入口。
+local-only 新增 Windows x64 ZCode `4.2.0.11320` 适配，并为 Desktop 自升级或卸载重装后挡住新包的旧补丁状态补上清理入口。固定协议库 `vendor/conversation-wire.js` 重建到 ZCode 4.2.0 公开源码：选区引用不再受 8 条上限限制，4.2.0 新增的可选字段在解码后保留。重建过程脚本化，解码行为固化为契约测试。
 
 ### 新增
 
@@ -21,7 +21,18 @@ local-only 新增 Windows x64 ZCode `4.2.0.11320` 适配，并为 Desktop 自升
 - 只剩备份、状态记录已不在时识别为孤儿备份：摘要属于已登记原版的可以清理，未登记的保留待人工核对。
 - 残留备份存在但读不了（例如位置被同名目录占用）时不再抛出系统错误：`status` 照常报告，并在 `backup` 与 `staleState.backup` 标出 `unreadable`；没有状态记录的按未登记的孤儿备份保留，有状态记录的与状态记录一起保留，都提示人工核对。
 
-> **验证范围**：补丁工具新增契约 11 项、安装脚本新增 2 项，均先红后绿；审查修复后本地补丁全部契约测试与发布构建测试 129 项通过，安装脚本未受审查修复影响、沿用实现时的 59 项全量记录。在 4.2.0 原版副本上手工放入旧版状态记录完成冒烟，清理后重新打补丁并还原，日常安装目录全程只读；冒烟先于审查修复，其中“备份不符”三步的结论已变，见[清理入口记录](../suian-zcode-app-mcp/docs/local-only/22-stale-state-forget.md)。本机没有旧版安装包，状态记录为手工构造，未在真实经历过自更新的安装目录上验证。
+> **验证范围（local-only）**：补丁工具新增契约 11 项、安装脚本新增 2 项，均先红后绿；审查修复后本地补丁全部契约测试与发布构建测试 129 项通过，安装脚本未受审查修复影响、沿用实现时的 59 项全量记录。在 4.2.0 原版副本上手工放入旧版状态记录完成冒烟，清理后重新打补丁并还原，日常安装目录全程只读；冒烟先于审查修复，其中“备份不符”三步的结论已变，见[清理入口记录](../suian-zcode-app-mcp/docs/local-only/22-stale-state-forget.md)。本机没有旧版安装包，状态记录为手工构造，未在真实经历过自更新的安装目录上验证。
+
+### 其他改进
+
+- `vendor/conversation-wire.js` 从提交 `b95ebaf`（3.18.0）重建到 `82a618d4`（4.2.0）：第一方输入由 55 个变为 56 个，11 个内容有变，新增 `media-preview.ts`。V4 wire 版本仍为 3，六个导出与 `PROTOCOL_V4_LIMITS` 不变（[#244](https://github.com/ONEGAYI/ZCode-Plugins/issues/244)）。
+- 选区引用上限随上游取消。带 9 条以上 `conversationQuotes` 的 userInput 行原先在快照尾窗与分页结果里被降级为 `unreadable`、该行文本丢失，在增量 `row.appended` 里整帧被拒；现在三种输入都放行且文本保留。
+- 4.2.0 新增的可选字段（`inputKind`、`fileChanges` 的 `version` 与 `discontinuous`、`activeWorks[].clientId`、`parked`、`activityAvatarDismissed`、`latestFileChanges` 等）原先被旧 schema 剥离，现在在快照、增量与分页结果里保留。闭集取新值、信封多键、未知 delta op 三个反向对照仍被拒，故障码不变。
+- 新增 `vendor-build/`：入口垫片与重建脚本 `conversation-wire.mjs` 以固定 esbuild 选项构建并生成清单，`--check` 只读核对现有产物、逐个输入、提交来源与内存重建。清单的输入改按 git blob 字节登记，每条含 `gitBlobSha1`、`bytes` 与 `sha256`，LF 与 CRLF 检出得到同一结果；产物的 `outputBytes` 与 `outputSha256` 同样按 LF 字节。重建工具不进发布目录。
+- 重建工具核对构建源与声明的提交：源码根在 Git 仓库内时，`--ref` 须能解析到提交，且每个输入等于该提交下同一路径的 blob，清单记 `sourceVerified: "git"`；不在 Git 仓库内（例如导出目录）时默认拒绝，加 `--allow-unverified-source` 才继续并记为 `"unverified"`。`--check` 如实报告提交来源是否核实，空输入清单不再给出成功。带工具链重建时，清单的来源核实标记随核实环境变化（导出目录上必然记为未核实），不计入清单比对；本次是否核实与标记是否不同分别报告，清单另有差异时仍然不通过。
+- 新增契约测试 `tests/vendor-conversation-wire.test.mjs`，覆盖选区引用、反向对照故障码、新增可选字段保留、导出面与清单自洽；`tests/vendor-build-source.test.mjs` 覆盖来源核对、空清单拒绝与重建比对。
+
+> **验证范围（conversation-wire）**：重建脚本先对 3.18.0 提交逐字节复现已入库的旧产物，再构建 4.2.0 产物，56 个输入的 git blob 标识、字节数与 SHA-256 已逐条对照上游仓库；来源核对加入后在上游提交的 Git 源码根上重建，产物逐字节不变，清单记为经 Git 核实，错误的提交号与被改动的输入都在写文件之前被拒；同一提交导出到不含 `.git` 的目录后带工具链核对，只差来源核实标记时通过并如实报未核实，清单另有差异时仍然不通过。common、app-mcp、side-editor、title 四个包的 `npm test` 各运行一次并全部通过（side-editor 未含 `test:browser`），common 发布目录另经仓库根的发布校验函数核对。契约测试使用手工构造的快照、增量与分页结果，不代替 4.2.0 发行包里的真实会话；side-editor 评论状态流在真实 4.2.0 会话里的验收待用户手动操作。与 local-only 变更合并进 dev 前，在合并后的树上重跑了两边受影响的契约测试与发布构建测试共 156 项；四包全量没有在合并后的树上重跑。
 
 ## [0.11.2] - 2026-12-04
 
