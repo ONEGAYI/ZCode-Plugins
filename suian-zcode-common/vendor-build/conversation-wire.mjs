@@ -210,8 +210,10 @@ const isPositiveInteger = value => Number.isInteger(value) && value > 0;
 function manifestShapeProblems(manifest) {
   const problems = [];
   if (!HEX40.test(manifest?.ref ?? '')) problems.push('ref 不是 40 位十六进制提交号');
+  // 空清单没有可核对的东西，不能因为“逐条都合法”而通过。
   const inputs = manifest?.inputs;
-  if (!inputs || typeof inputs !== 'object') problems.push('缺少 inputs');
+  if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) problems.push('inputs 缺失或不是映射');
+  else if (Object.keys(inputs).length === 0) problems.push('inputs 为空，没有可核对的输入');
   else {
     for (const [key, entry] of Object.entries(inputs)) {
       if (!HEX40.test(entry?.gitBlobSha1 ?? '')) problems.push(`inputs[${key}].gitBlobSha1 不是 40 位十六进制`);
@@ -219,6 +221,7 @@ function manifestShapeProblems(manifest) {
       if (!isPositiveInteger(entry?.bytes)) problems.push(`inputs[${key}].bytes 不是正整数`);
     }
   }
+  if (!Array.isArray(manifest?.entryExports) || manifest.entryExports.length === 0) problems.push('entryExports 缺失或为空');
   if (!['git', 'unverified'].includes(manifest?.build?.sourceVerified)) problems.push('build.sourceVerified 不是 git 或 unverified');
   if (!HEX64.test(manifest?.outputSha256 ?? '')) problems.push('outputSha256 不是 64 位十六进制');
   if (!isPositiveInteger(manifest?.outputBytes)) problems.push('outputBytes 不是正整数');

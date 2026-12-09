@@ -98,7 +98,7 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | tests/local-only-registry.test.mjs | 注册表快照契约：合成快照覆盖两个 .ico 之间变化、exe 改 .ico 与删除的区分、类型变化与新增/删除归类、限定根不一致拒绝、QWORD 相邻大整数与不安全形式、不完整快照与空键增删；Windows 下在随机临时子键做真实往返：预览不写入、名单内才写回、另一程序的更新保留、当前值已变或仅大小写不同则跳过、不完整差异拒绝写回、QWORD 无损往返 |
 | tests/local-only-<版本>.test.mjs | 逐包档案契约：精确身份路由、摘要不符拒绝、旧档案保留、P1/P6 运行体 vm 行为；3.17.1 起含真实锚点切片全链注入与 node --check 语法验证 |
 | tests/vendor-conversation-wire.test.mjs | 固定协议库契约：选区引用 8 与 9 条在快照尾窗、分页结果、增量里放行且文本保留，三个反向对照的故障码不变，4.2.0 新增可选字段与评论状态流依赖的字段不被剥离，导出面与装配预算常量，清单自洽（git blob 口径、输入数、产物摘要、banner 提交号与来源核实标记） |
-| tests/vendor-build-source.test.mjs | 重建脚本的来源核对：用临时 Git 仓库覆盖正确提交通过、解析不到的提交号被拒、被改动的输入被拒、不在 Git 仓库内的源码根记为未核实、构建门禁先于工具链且不写文件。不构建，不需要工具链 |
+| tests/vendor-build-source.test.mjs | 重建脚本的来源核对：用临时 Git 仓库覆盖正确提交通过、解析不到的提交号被拒、被改动的输入被拒、不在 Git 仓库内的源码根记为未核实、构建门禁先于工具链且不写文件；只读核对不对空输入清单给出成功。不构建，不需要工具链 |
 | package.json / package-lock.json | 固定 Node/ws 版本与测试入口 |
 | docs/ | [共享运行时与 Release 规格](docs/shared-runtime-release-spec.md)、[开票索引](docs/shared-runtime-release-tickets.md)及脱敏验证证据；历史与本次验证分开 |
 | docs/client-contract.md | PKG-01 公共加载契约：锚点事实、定位规则、失败分类、导出清单、release.json 与构建输入说明及业务迁移指引 |

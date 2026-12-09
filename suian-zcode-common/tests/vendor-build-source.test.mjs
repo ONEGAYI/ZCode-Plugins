@@ -121,6 +121,21 @@ function checkFixture(t, mutate) {
   return { out, manifestPath, root };
 }
 
+test('只读核对：空输入清单不再给出成功', async t => {
+  const { out, manifestPath } = checkFixture(t, manifest => { manifest.inputs = {}; });
+  const report = await script.runCheck({ out, manifestPath });
+  assert.equal(report.ok, false);
+  assert.ok(report.problems.some(problem => /inputs/.test(problem)), report.problems.join('\n'));
+});
+
+test('只读核对：inputs 不是对象或是数组，不给出成功', async t => {
+  for (const inputs of [[], 'x', null, 42]) {
+    const { out, manifestPath } = checkFixture(t, manifest => { manifest.inputs = inputs; });
+    const report = await script.runCheck({ out, manifestPath });
+    assert.equal(report.ok, false, String(inputs));
+  }
+});
+
 test('只读核对：源码根不在 Git 仓库内时明确报告提交来源未核实', async t => {
   const { out, manifestPath, root } = checkFixture(t);
   mkdirSync(join(root, 'src'));
