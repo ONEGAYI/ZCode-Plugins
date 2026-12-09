@@ -135,10 +135,11 @@ test('升级后残留旧版状态与备份：status 单独识别，默认 apply 
   assert.equal(patched.staleState, null);
 });
 
-test('备份与状态记录的原包不符时，forget 只删状态并保留备份报人工核对，之后按孤儿备份继续提示', async t => {
-  const { options, backup, state } = await upgradedInstall(t);
+test('备份与状态记录的原包不符时，forget 把备份和它的状态记录一起保留并报人工核对', async t => {
+  const { options, asarPath, backup, state } = await upgradedInstall(t);
   const tampered = Buffer.concat([await readFile(backup), Buffer.from('tampered')]);
   await writeFile(backup, tampered);
+  const before = await readAll([asarPath, backup, state]);
   const status = await patch.patchStatus(options());
   assert.equal(status.staleState.backup.matchesRecorded, false);
 
@@ -146,25 +147,80 @@ test('备份与状态记录的原包不符时，forget 只删状态并保留备�
   assert.equal(plan.ok, false);
   assert.equal(plan.code, 'digest_mismatch');
   assert.equal(plan.dryRun, true);
-  assert.deepEqual(plan.wouldRemove, [state]);
-  assert.equal(plan.wouldKeep.length, 1);
-  assert.equal(plan.wouldKeep[0].path, backup);
-  assert.match(plan.wouldKeep[0].reason, /人工核对/);
-  assert.equal(await exists(state), true, '预演不改动任何文件');
+  assert.deepEqual(plan.wouldRemove, []);
+  assert.deepEqual(plan.wouldKeep.map(item => item.path), [backup, state]);
+  for (const item of plan.wouldKeep) assert.match(item.reason, /人工核对/);
 
   const done = await patch.patchForget({ ...options(), yes: true });
   assert.equal(done.ok, false);
   assert.equal(done.code, 'digest_mismatch');
-  assert.deepEqual(done.removed, [state]);
-  assert.deepEqual(done.kept.map(item => item.path), [backup]);
-  assert.equal(await exists(state), false);
-  assert.deepEqual(await readFile(backup), tampered, '摘要不符的备份原样保留');
+  assert.deepEqual(done.removed, []);
+  assert.deepEqual(done.kept.map(item => item.path), [backup, state]);
+  assert.deepEqual(await readAll([asarPath, backup, state]), before, '摘要不符的备份、证明它不符的状态记录与当前包都原样保留');
 
   const after = await patch.patchStatus(options());
   assert.equal(after.supported, true);
   assert.equal(after.patchState, 'original');
-  assert.equal(after.staleState.kind, 'orphan_backup');
-  assert.equal(after.staleState.cleanupAvailable, false, '摘要不属于任何已登记原版，不自动删除');
+  assert.equal(after.staleState.kind, 'stale_state', '记录还在，不会降级成可删的孤儿备份');
+  assert.equal(after.staleState.backup.matchesRecorded, false);
+  assert.equal(after.staleState.cleanupAvailable, true);
+});
+
+test('当前包、状态记录、备份分属三个已登记原包时，原样重复预演与确认都不会把误配备份当成可删的孤儿备份', async t => {
+  const a = packageAt('a', OLDER_VERSION, 1);
+  const b = packageAt('b', NEWER_VERSION, 1);
+  const c = packageAt('c', '4.2.1.11400', 1);
+  const profiles = [a.profile, b.profile, c.profile];
+  const target = await installDir(t, { profiles });
+  await target.install(a);
+  const candidateDir = join(await scratchDir(t, 'lo-stale-a-candidate-'), 'candidate');
+  assert.equal((await patch.patchPrepare({ ...target.options(), outDir: candidateDir })).ok, true);
+  assert.equal((await patch.patchApply({ ...target.options(), candidateDir })).ok, true);
+  // 备份被另一个包的原版顶替，随后安装目录换成 B；没有人做过人工核对。
+  await writeFile(target.backup, c.original);
+  await target.install(b);
+  const paths = [target.asarPath, target.backup, target.state];
+  const before = await readAll(paths);
+
+  const status = await patch.patchStatus(target.options());
+  assert.equal(status.staleState.kind, 'stale_state');
+  assert.equal(status.staleState.recordedProfileId, a.profile.id);
+  assert.equal(status.staleState.backup.matchesRecorded, false);
+  assert.equal(status.staleState.cleanupAvailable, true);
+
+  // 同一份输入原样重复：预演、确认、再预演、再确认，结论不变。
+  const rounds = [
+    [await patch.patchForget(target.options()), 'wouldKeep', 'wouldRemove'],
+    [await patch.patchForget({ ...target.options(), yes: true }), 'kept', 'removed'],
+    [await patch.patchForget(target.options()), 'wouldKeep', 'wouldRemove'],
+    [await patch.patchForget({ ...target.options(), yes: true }), 'kept', 'removed'],
+  ];
+  for (const [result, keptKey, removedKey] of rounds) {
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'digest_mismatch');
+    assert.deepEqual(result[removedKey], []);
+    assert.deepEqual(result[keptKey].map(item => item.path), [target.backup, target.state]);
+  }
+  assert.deepEqual(await readAll(paths), before, '两次确认后误配备份、它的状态记录与当前包逐字节不变');
+  assert.equal((await patch.patchStatus(target.options())).staleState.kind, 'stale_state');
+
+  // 人工核对后删掉误配备份，状态记录才会被清掉。
+  await rm(target.backup);
+  const cleaned = await patch.patchForget({ ...target.options(), yes: true });
+  assert.equal(cleaned.ok, true, cleaned.reason);
+  assert.deepEqual(cleaned.removed, [target.state]);
+  assert.equal(await exists(target.state), false);
+  assert.equal((await patch.patchStatus(target.options())).staleState, null);
+
+  // 同一份备份在确实没有状态记录时，仍是可清理的孤儿备份。
+  const orphan = await installDir(t, { profiles });
+  await orphan.install(b);
+  await writeFile(orphan.backup, c.original);
+  assert.equal((await patch.patchStatus(orphan.options())).staleState.kind, 'orphan_backup');
+  const orphanDone = await patch.patchForget({ ...orphan.options(), yes: true });
+  assert.equal(orphanDone.ok, true, orphanDone.reason);
+  assert.deepEqual(orphanDone.removed, [orphan.backup]);
+  assert.equal(await exists(orphan.backup), false);
 });
 
 test('新版原包尚未登记档案时拒绝清理并提示等待适配', async t => {

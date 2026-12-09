@@ -67,7 +67,7 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{{commo
 
 补丁工具自动按平台、exe 版本和原版 asar 摘要选择随包适配档案，回执 `profileId` 标识所选方案。已 patch 包通过状态中的原版摘要识别；历史格式 1 无须手动迁移。新增版本适配后仍保留旧档案；未知包不会自动套用最新规则。不要让用户手选脚本，也不要使用已移除的 `--package-identity` 绕过支持清单。
 
-跨版本残留的清理入口是补丁工具的 `forget` 子命令：默认只预演，加 `--yes` 才删除失效的状态记录与旧版备份，不改动 `app.asar`；备份摘要与记录不符时该文件会被保留并提示人工核对。清理之后按全新 prepare → apply 重新打补丁，旧备份不能用于还原新包。
+跨版本残留的清理入口是补丁工具的 `forget` 子命令：默认只预演，加 `--yes` 才删除失效的状态记录与旧版备份，不改动 `app.asar`；备份摘要与记录不符时，该文件和它的状态记录都会被保留并提示人工核对。清理之后按全新 prepare → apply 重新打补丁，旧备份不能用于还原新包。
 
 Status 传 `-ZcodeInstallDir` 可附加只读补丁状态报告（`local_only_patch` 字段）。日常排障见[debug](../debug/SKILL.md)的 local-only 故障分层。
 

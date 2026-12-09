@@ -824,7 +824,7 @@ export async function patchRestore({
 }
 
 // forget：清理跨版本残留的状态记录与原版备份（#247）。默认只预演，--yes 才删除。
-// 只处理“当前 app.asar 是已登记原版”的残留，从不改动 app.asar；摘要与记录不符的备份保留并报人工核对。
+// 只处理“当前 app.asar 是已登记原版”的残留，从不改动 app.asar；摘要与记录不符的备份连同它的状态记录一起保留，报人工核对。
 export async function patchForget({
   targetDir,
   yes = false,
@@ -854,13 +854,17 @@ export async function patchForget({
   }
   const plan = [];
   if (stale.kind === 'stale_state') {
-    // 状态先删、备份后删：中途失败时剩下的备份仍能被下次 forget 识别为孤儿备份。
-    plan.push({ path: stale.statePath, remove: true });
-    if (stale.backup.exists) {
-      // 备份只有确实是我们记录的那个原版时才删；被改写过就留给人工核对。
-      plan.push(stale.backup.matchesRecorded
-        ? { path: stale.backupPath, remove: true }
-        : { path: stale.backupPath, remove: false, reason: '备份摘要与状态记录的原版摘要不符，请人工核对后处理' });
+    if (stale.backup.exists && !stale.backup.matchesRecorded) {
+      // 备份与记录不符时状态记录是它唯一的来历凭证，两者一起保留。只删状态的话，
+      // 原样重试时这份备份会被当成没有状态的孤儿备份，摘要恰好属于已登记原版就会被删除。
+      plan.push(
+        { path: stale.backupPath, remove: false, reason: '备份摘要与状态记录的原版摘要不符，请人工核对后处理' },
+        { path: stale.statePath, remove: false, reason: '上面那份备份的来历凭证；人工核对并删除或更正该备份后重新执行 forget，即会清理这条状态记录' },
+      );
+    } else {
+      // 状态先删、备份后删：中途失败时剩下的备份仍能被下次 forget 识别为孤儿备份。
+      plan.push({ path: stale.statePath, remove: true });
+      if (stale.backup.exists) plan.push({ path: stale.backupPath, remove: true });
     }
   } else {
     plan.push({ path: stale.backupPath, remove: true });

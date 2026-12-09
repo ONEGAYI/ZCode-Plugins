@@ -35,7 +35,7 @@
 补充规则：
 
 - 同版本卸载重装留下的状态仍属于当前包，不算残留：`staleState` 为 `null`，现有 `apply` 可直接使用。
-- 备份摘要与状态记录的原包摘要不符时，`forget` 只删状态记录，保留该文件并报人工核对，有保留项时退出码 11。
+- 备份摘要与状态记录的原包摘要不符时，`forget` 把该文件和它的状态记录一起列入保留清单并报人工核对，退出码 11；状态记录是这份备份唯一的来历凭证，原样重试不会把它当成可删的孤儿备份。人工删除或更正该备份后再执行 `forget`，才会清掉状态记录。
 - 没有可清理的残留时 `forget` 退出码 18（`no_stale_state`）。
 - 任何命令都不自动删除，`forget` 从不改动 `app.asar`。
 - setup 的 local-only 预检遇到可清理的残留会停下（`local-only preflight stopped: stale patch state …`）并给出 `forget` 的步骤；`Status` 的 `local_only_patch` 透出 `staleState`；外部应用命令遇到残留以退出码 11 拒绝；外部还原命令跳过补丁还原、照常恢复网关模式，回执的 `stale_patch_state` 标注残留。
