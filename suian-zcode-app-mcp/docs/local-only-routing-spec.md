@@ -46,7 +46,7 @@
 | 有档案字段但不匹配 | 拒绝，不回退格式 1 的隐式映射 |
 | 状态记录属于另一个包，当前包是已登记原版 | 跨版本残留：status 报 `patchState: original` 并单列 `staleState`（`cleanupAvailable: true`）；prepare/apply/restore 仍拒绝并提示 forget |
 | 没有状态却留着备份，且备份不是当前原版 | 孤儿备份：status 单列 `staleState.kind: orphan_backup`；备份摘要属于已登记原版时 forget 可清理，否则保留待人工核对 |
-| 备份存在但读不了（如同名目录） | status 与 forget 返回结构化结果并在 `backup` 标出 `unreadable: true`（status 另带 `path`），不抛系统错误；备份原样保留，有状态记录时连同记录一起保留，提示人工核对。需要读备份的 prepare、apply、restore 同样返回结构化拒绝（`digest_mismatch`），原因写明“存在但无法读取”及该位置的情况（[#251](https://github.com/ONEGAYI/ZCode-Plugins/issues/251)） |
+| 备份存在但读不了（如同名目录） | status 与 forget 返回结构化结果并在 `backup` 标出 `unreadable: true`（status 另带 `path`），不抛系统错误；备份原样保留，有状态记录时连同记录一起保留，提示人工核对。需要依赖备份才能继续的操作同样返回结构化拒绝（`digest_mismatch`）：从备份生成升级候选的 prepare、全新应用与升级的 apply、已应用状态的 restore，原因写明“存在但无法读取”及该位置的情况（[#251](https://github.com/ONEGAYI/ZCode-Plugins/issues/251)）。目标已是该补丁版的重复 apply 不写入、不拒绝，只在回执里告警 |
 | 未知平台/版本/摘要或多档案命中 | 不支持，不能自动选最新档案、模糊匹配锚点或切换模式 |
 
 status 保留原接口语义：可读取但未知的包返回 `ok:true, supported:false`；输入无法读取或元数据损坏返回失败。已知包回执增加 profileId。patched 的 patchInfo 只比较本档案的 patchVersion，较旧时提示 upgradeAvailable；较新时不提供降级路径。

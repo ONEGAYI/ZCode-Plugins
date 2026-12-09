@@ -88,7 +88,7 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | local-only/lab.mjs | LO-01 lab CLI（setup/check/launch/report/teardown）：身份核对先于写入、路径归属 check、启动器启动副本并写运行记录（每次启动前重渲染，手工改 launcher 会被覆盖）、report 按 exe 枚举进程并分类回环/外部连接、teardown 只杀记录 PID 树并等待退出后清理；系统边界参数化注入供契约测试 |
 | local-only/profiles.mjs / profiles/ | 补丁随包注册表与逐包档案：按平台、exe 版本、原版 asar SHA-256 唯一精确路由；档案独立维护修订号、入口与注入实现，新增真实包保留旧档案及回归 |
 | local-only/patch-env.mjs | 通用备份/状态后缀与失败退出码；兼容转出既有 Windows 3.16.2 档案注入接口，不作为多包全局版本源 |
-| local-only/patch.mjs | status/prepare/apply/restore/forget 统一按档案识别；格式 1 记录兼容、格式 2 绑定档案/平台；候选与目标同档案后才允许写入，旧补丁自备份升级；拒绝跨包/降级/损坏状态，保留运行实例及摘要检查；跨版本残留在 status 单列并由 forget 清理（默认预演，仅当前包是已登记原版时可用，从不改动 app.asar）；原版备份存在但读不了时各子命令返回结构化拒绝并保留原路径，status 标出 unreadable 与路径 |
+| local-only/patch.mjs | status/prepare/apply/restore/forget 统一按档案识别；格式 1 记录兼容、格式 2 绑定档案/平台；候选与目标同档案后才允许写入，旧补丁自备份升级；拒绝跨包/降级/损坏状态，保留运行实例及摘要检查；跨版本残留在 status 单列并由 forget 清理（默认预演，仅当前包是已登记原版时可用，从不改动 app.asar）；原版备份存在但读不了时保留原路径：依赖备份才能继续的操作（升级候选的 prepare、全新应用与升级的 apply、restore）返回结构化拒绝，重复 apply 与 status 只如实报告，status 标出 unreadable 与路径 |
 | local-only/registry-snapshot.ps1 / registry-diff.mjs | 同用户隔离验收的注册表备份与核对（不进发布目录）：限定子树全量导出键、值名含默认值、类型与原始数据，不按内容筛选；按键和值名区分改动、新增、删除，键存在性参与比较，限定根不同拒绝比较；快照带完整性标记，读取失败或缺少标记不能得出无差异；写回不带人工确认的名单时只预览，带名单时只写回名单内改动项并先以序数比较核对当前值未被改动，名单外与新增删除只报告 |
 | tests/local-only-routing.test.mjs | 两合成包独立入口/修订号路由、历史状态/候选兼容、同包升级与还原、跨档案/降级/未知包/损坏记录拒绝且目标不写入 |
 | tests/local-only-stale-state.test.mjs | 跨版本残留契约（#247）：升级后旧状态与备份的识别、写命令仍拒绝、forget 预演与确认清理、备份不符时备份与状态记录都保留且原样重复预演与确认结论不变、备份位置被同名目录占用时 status 与 forget 返回结构化结果且文件不变、新包未登记与同版本被改写拒绝、同版本重装不算残留、孤儿备份、格式 1 状态与 CLI 用法 |
