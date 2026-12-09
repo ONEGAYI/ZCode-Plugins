@@ -1,8 +1,8 @@
 # 更新日志
 
-## [Unreleased]
+## [0.12.0] - 2026-12-09
 
-local-only 新增 Windows x64 ZCode `4.2.0.11320` 适配，为 Desktop 自升级或卸载重装后挡住新包的旧补丁状态补上清理入口，原版备份存在但读不了时各命令改为返回带原因的回执、不再抛系统错误。固定协议库 `vendor/conversation-wire.js` 重建到 ZCode 4.2.0 公开源码：选区引用不再受 8 条上限限制，4.2.0 新增的可选字段在解码后保留。重建过程脚本化，解码行为固化为契约测试。
+local-only 新增 Windows x64 ZCode `4.2.0.11320` 适配，并为 Desktop 自升级或卸载重装后挡住新包的旧补丁状态补上清理入口 `forget`；原版备份存在但读不了时，各命令改为返回带原因的回执、不再抛系统错误。固定协议库 `vendor/conversation-wire.js` 重建到 ZCode 4.2.0 公开源码，选区引用不再受 8 条上限限制、4.2.0 新增的可选字段在解码后保留，重建过程脚本化并固化为契约测试。
 
 ### 新增
 
@@ -36,7 +36,9 @@ local-only 新增 Windows x64 ZCode `4.2.0.11320` 适配，为 Desktop 自升级
 
 ### 其他改进
 
-- `vendor/conversation-wire.js` 从提交 `b95ebaf`（3.18.0）重建到 `82a618d4`（4.2.0）：第一方输入由 55 个变为 56 个，11 个内容有变，新增 `media-preview.ts`。V4 wire 版本仍为 3，六个导出与 `PROTOCOL_V4_LIMITS` 不变（[#244](https://github.com/ONEGAYI/ZCode-Plugins/issues/244)）。
+**固定协议库重建到 ZCode 4.2.0**（[#244](https://github.com/ONEGAYI/ZCode-Plugins/issues/244)）
+
+- `vendor/conversation-wire.js` 从提交 `b95ebaf`（3.18.0）重建到 `82a618d4`（4.2.0）：第一方输入由 55 个变为 56 个，11 个内容有变，新增 `media-preview.ts`。V4 wire 版本仍为 3，六个导出与 `PROTOCOL_V4_LIMITS` 不变。
 - 选区引用上限随上游取消。带 9 条以上 `conversationQuotes` 的 userInput 行原先在快照尾窗与分页结果里被降级为 `unreadable`、该行文本丢失，在增量 `row.appended` 里整帧被拒；现在三种输入都放行且文本保留。
 - 4.2.0 新增的可选字段（`inputKind`、`fileChanges` 的 `version` 与 `discontinuous`、`activeWorks[].clientId`、`parked`、`activityAvatarDismissed`、`latestFileChanges` 等）原先被旧 schema 剥离，现在在快照、增量与分页结果里保留。闭集取新值、信封多键、未知 delta op 三个反向对照仍被拒，故障码不变。
 - 新增 `vendor-build/`：入口垫片与重建脚本 `conversation-wire.mjs` 以固定 esbuild 选项构建并生成清单，`--check` 只读核对现有产物、逐个输入、提交来源与内存重建。清单的输入改按 git blob 字节登记，每条含 `gitBlobSha1`、`bytes` 与 `sha256`，LF 与 CRLF 检出得到同一结果；产物的 `outputBytes` 与 `outputSha256` 同样按 LF 字节。重建工具不进发布目录。
@@ -44,6 +46,8 @@ local-only 新增 Windows x64 ZCode `4.2.0.11320` 适配，为 Desktop 自升级
 - 新增契约测试 `tests/vendor-conversation-wire.test.mjs`，覆盖选区引用、反向对照故障码、新增可选字段保留、导出面与清单自洽；`tests/vendor-build-source.test.mjs` 覆盖来源核对、空清单拒绝与重建比对。
 
 > **验证范围（conversation-wire）**：重建脚本先对 3.18.0 提交逐字节复现已入库的旧产物，再构建 4.2.0 产物，56 个输入的 git blob 标识、字节数与 SHA-256 已逐条对照上游仓库；来源核对加入后在上游提交的 Git 源码根上重建，产物逐字节不变，清单记为经 Git 核实，错误的提交号与被改动的输入都在写文件之前被拒；同一提交导出到不含 `.git` 的目录后带工具链核对，只差来源核实标记时通过并如实报未核实，清单另有差异时仍然不通过。common、app-mcp、side-editor、title 四个包的 `npm test` 各运行一次并全部通过（side-editor 未含 `test:browser`），common 发布目录另经仓库根的发布校验函数核对。契约测试使用手工构造的快照、增量与分页结果，不代替 4.2.0 发行包里的真实会话；side-editor 评论状态流在真实 4.2.0 会话里的验收待用户手动操作。与 local-only 变更合并进 dev 前，在合并后的树上重跑了两边受影响的契约测试与发布构建测试共 156 项；四包全量没有在合并后的树上重跑。
+
+> **使用说明**：升级 common 不会改写 ZCode。Desktop 自升级或卸载重装后，若 setup 的 local-only 预检提示有可清理的旧补丁状态，先运行补丁工具的 `forget` 预演并核对清单，确认后加 `--yes` 清理，再重新 setup；`forget` 从不改动 `app.asar`。
 
 ## [0.11.2] - 2026-12-04
 
@@ -382,6 +386,7 @@ local-only 新增 Windows ZCode `3.18.1.10376` 适配，setup 可为这一发行
 > **联网边界**：local-only 免除官方远控连接，模型服务与套餐查询仍需相应服务可达。日常安装与在线 relay 的实际用户验收独立于隔离开发验证。
 
 <!-- 变更链接 -->
+[0.12.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.04...plugins-2026.12.09
 [0.11.2]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.01...plugins-2026.12.04
 [0.11.1]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.25...plugins-2026.12.01
 [0.11.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.23...plugins-2026.11.25

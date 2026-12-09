@@ -1,6 +1,6 @@
 # 更新记录
 
-## [Unreleased]
+## [0.5.2] - 2026-12-09
 
 后台任务通知带出的后续回合不再重复调用命名模型，同时保留所有会改变标题的情形。
 
@@ -135,6 +135,7 @@ ZCode 3.18 原生工作树会话在回复完成后也能自动命名。
 > **验证范围**：历史裁剪契约已验证，真实手机普通会话已完成命名验证；真实手机回退后继续输入的完整场景仍待验收。模型目录可用但运行时请求失败的情况沿用已有网关错误分类。
 
 <!-- 变更链接 -->
+[0.5.2]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.04...plugins-2026.12.09
 [0.5.1]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.25...plugins-2026.12.04
 [0.5.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.20...plugins-2026.11.25
 [0.4.4]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.12.1...plugins-2026.11.20
