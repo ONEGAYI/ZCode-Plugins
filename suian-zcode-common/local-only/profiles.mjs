@@ -10,6 +10,7 @@ import * as windows3190 from './profiles/windows-3.19.0.10774.mjs';
 import * as windows3191 from './profiles/windows-3.19.1.10833.mjs';
 import * as windows400 from './profiles/windows-4.0.0.10870.mjs';
 import * as windows412 from './profiles/windows-4.1.2.11125.mjs';
+import * as windows420 from './profiles/windows-4.2.0.11320.mjs';
 
 export const TARGET_LAYOUT = Object.freeze({ exeName: 'ZCode.exe', appAsarRelativePath: 'resources/app.asar' });
 export const PATCH_PROFILES = Object.freeze([
@@ -24,6 +25,7 @@ export const PATCH_PROFILES = Object.freeze([
   Object.freeze({ id: 'windows-3.19.1.10833-f9186044', platform: 'win32', packageIdentity: windows3191.SUPPORTED_PACKAGE, patchVersion: windows3191.PATCH_VERSION, mainEntry: windows3191.MAIN_ENTRY, applyInjections: windows3191.applyInjections }),
   Object.freeze({ id: 'windows-4.0.0.10870-99f33f89', platform: 'win32', packageIdentity: windows400.SUPPORTED_PACKAGE, patchVersion: windows400.PATCH_VERSION, mainEntry: windows400.MAIN_ENTRY, applyInjections: windows400.applyInjections }),
   Object.freeze({ id: 'windows-4.1.2.11125-c6e3d043', platform: 'win32', packageIdentity: windows412.SUPPORTED_PACKAGE, patchVersion: windows412.PATCH_VERSION, mainEntry: windows412.MAIN_ENTRY, applyInjections: windows412.applyInjections }),
+  Object.freeze({ id: 'windows-4.2.0.11320-102f6bfa', platform: 'win32', packageIdentity: windows420.SUPPORTED_PACKAGE, patchVersion: windows420.PATCH_VERSION, mainEntry: windows420.MAIN_ENTRY, applyInjections: windows420.applyInjections }),
 ]);
 
 export function selectProfile({ actual, state = null, profiles = PATCH_PROFILES, platform = process.platform }) {
