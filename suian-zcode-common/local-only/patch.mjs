@@ -44,7 +44,7 @@ async function sha256File(filePath) {
   return hash.digest('hex');
 }
 
-// 残留备份的摘要：区分不存在、可读、存在但读不了（同名目录、无权限、读取中途出错）。
+// 已有备份的摘要：区分不存在、可读、存在但读不了（同名目录、无权限、读取中途出错），各子命令共用。
 // 读不了的备份证明不了任何事，只如实报告，由调用方保留原路径并给出结构化的拒绝。
 async function readBackupDigest(backup) {
   if (!(await exists(backup))) return { exists: false, sha256: null };
@@ -54,6 +54,8 @@ async function readBackupDigest(backup) {
     return { exists: true, sha256: null, unreadable: true, error: error.code ?? error.message };
   }
 }
+// 读不了的原因写进回执：只有“该位置是一个目录”实测过，其余照录错误码，不猜。
+const unreadableDetail = error => (error === 'EISDIR' ? '该位置是一个目录' : `错误码 ${error}`);
 
 function integrityFor(buffer) {
   const hash = createHash('sha256').update(buffer).digest('hex');
@@ -461,7 +463,8 @@ export async function patchStatus({
   const backupFile = await readBackupDigest(backup);
   const expectedBackupSha = activeState ? String(activeState.originalAsarSha256).toLowerCase() : originalSha;
   const backupInfo = !backupFile.exists ? { exists: false, sha256: null, matchesOriginal: false }
-    : backupFile.unreadable ? { exists: true, sha256: null, matchesOriginal: false, unreadable: true }
+    // 读不了时带上路径：外部命令据此提示用户核对哪个位置（可读与不存在两种情形的回执不变）。
+    : backupFile.unreadable ? { exists: true, sha256: null, matchesOriginal: false, unreadable: true, path: backup }
     : { exists: true, sha256: backupFile.sha256, matchesOriginal: backupFile.sha256 === expectedBackupSha };
   const mismatches = [];
   if (actual.exeFileVersion !== packageIdentity.exeFileVersion) mismatches.push(`exe 版本不符：实际 ${actual.exeFileVersion}，期望 ${packageIdentity.exeFileVersion}`);
@@ -508,19 +511,21 @@ export async function patchPrepare({
     const { backup } = statePathsFor(asarPath);
     const statePatchedSha = state ? String(state.patchedAsarSha256).toLowerCase() : null;
     const stateOriginalSha = state ? String(state.originalAsarSha256).toLowerCase() : null;
-    if (
-      state
+    const notUpgradable = { ok: false, code: 'digest_mismatch', reason: '目标不是原版或可升级的旧补丁，或原版备份缺失/摘要不符；拒绝生成候选' };
+    // 只有确定是可升级的旧补丁时才去读备份；读不了就单独说明，不并入“缺失/不符”。
+    const backupFile = state
       && stateOriginalSha === String(packageIdentity.appAsarSha256).toLowerCase()
       && String(actual.appAsarSha256).toLowerCase() === statePatchedSha
       && state.patchVersion < profile.patchVersion
-      && (await exists(backup))
-      && String(await sha256File(backup)).toLowerCase() === stateOriginalSha
-    ) {
-      asarSourceForExtract = backup;
-      preparedFromBackup = true;
-    } else {
-      return { ok: false, code: 'digest_mismatch', reason: '目标不是原版或可升级的旧补丁，或原版备份缺失/摘要不符；拒绝生成候选' };
+      ? await readBackupDigest(backup)
+      : null;
+    if (!backupFile) return notUpgradable;
+    if (backupFile.unreadable) {
+      return { ok: false, code: 'digest_mismatch', reason: `原版备份存在但无法读取（${unreadableDetail(backupFile.error)}），不能据此生成升级候选；已保留原处，请人工核对` };
     }
+    if (!backupFile.exists || backupFile.sha256 !== stateOriginalSha) return notUpgradable;
+    asarSourceForExtract = backup;
+    preparedFromBackup = true;
   }
   const fuse = await readFuses(exePath);
   if (!fuse.ok) return { ok: false, code: 'fuse_validation_enabled', reason: `fuse 前置检查失败：${fuse.reason}` };
@@ -626,14 +631,18 @@ export async function patchApply({
     return { ok: false, code: 'unsupported_package', reason: '拒绝将已安装补丁降级到较低修订号' };
   }
   if (currentSha === patchedSha) {
-    const backupOk = (await exists(backup)) && String(await sha256File(backup)).toLowerCase() === originalSha;
+    // 目标已是补丁版：不写入也不拒绝，只如实报告备份还能不能用于将来的还原。
+    const backupFile = await readBackupDigest(backup);
+    const backupOk = backupFile.sha256 === originalSha;
     return {
       ok: true,
         profileId: profile.id,
       alreadyApplied: true,
       patchVersion: previousState?.patchVersion ?? candidate.patchVersion,
       backupIntact: backupOk,
-      note: backupOk ? '目标已是该补丁版，未做任何写入' : '目标已是补丁版，但备份缺失或不匹配，restore 前需人工核对',
+      note: backupOk ? '目标已是该补丁版，未做任何写入'
+        : backupFile.unreadable ? `目标已是补丁版，未做任何写入；但原版备份存在但无法读取（${unreadableDetail(backupFile.error)}），restore 前需人工核对`
+        : '目标已是补丁版，但备份缺失或不匹配，restore 前需人工核对',
     };
   }
   // v1→v2 升级路径（LO-03）：目标是本工具旧版本补丁且备份完好时，先自动 restore 原版
@@ -645,20 +654,27 @@ export async function patchApply({
     && previousState.patchVersion < candidate.patchVersion
     && currentSha === String(previousState.patchedAsarSha256).toLowerCase()
   ) {
-    if (!(await exists(backup))) {
+    const backupFile = await readBackupDigest(backup);
+    if (!backupFile.exists) {
       return {
         ok: false,
         code: 'backup_missing',
         reason: `目标已是本工具补丁 v${previousState.patchVersion}，升级到 v${candidate.patchVersion} 须先还原原版，但备份缺失：${backup}；请人工核对或完整还原后再应用`,
       };
     }
-    const upgradeBackupSha = String(await sha256File(backup)).toLowerCase();
     const stateOriginalSha = String(previousState.originalAsarSha256).toLowerCase();
-    if (upgradeBackupSha !== stateOriginalSha) {
+    if (backupFile.unreadable) {
       return {
         ok: false,
         code: 'digest_mismatch',
-        reason: `目标已是本工具补丁 v${previousState.patchVersion}，但备份摘要 ${upgradeBackupSha} 与记录原版 ${stateOriginalSha} 不符，拒绝自动升级；请人工核对`,
+        reason: `目标已是本工具补丁 v${previousState.patchVersion}，升级到 v${candidate.patchVersion} 须先还原原版，但备份存在却无法读取（${unreadableDetail(backupFile.error)}），拒绝自动升级；已保留原处，请人工核对`,
+      };
+    }
+    if (backupFile.sha256 !== stateOriginalSha) {
+      return {
+        ok: false,
+        code: 'digest_mismatch',
+        reason: `目标已是本工具补丁 v${previousState.patchVersion}，但备份摘要 ${backupFile.sha256} 与记录原版 ${stateOriginalSha} 不符，拒绝自动升级；请人工核对`,
       };
     }
     const restored = await patchRestore({ targetDir, profiles, platform, resolveIdentity: async () => actual, readProcesses });
@@ -696,8 +712,12 @@ export async function patchApply({
     return { ok: false, code: 'running_instance', reason: `目标安装目录存在运行实例（PID ${processes.join(', ')}），请先正常退出后重试（本工具不强退进程）` };
   }
   // 备份：已存在则核对摘要（重复应用同补丁不覆盖原备份），缺失则新建并验证可还原。
-  if (await exists(backup)) {
-    const backupSha = String(await sha256File(backup)).toLowerCase();
+  const backupFile = await readBackupDigest(backup);
+  if (backupFile.unreadable) {
+    return { ok: false, code: 'digest_mismatch', reason: `已有备份存在但无法读取（${unreadableDetail(backupFile.error)}）；不覆盖，已保留原处，请人工核对` };
+  }
+  if (backupFile.exists) {
+    const backupSha = backupFile.sha256;
     if (backupSha !== originalSha) {
       return { ok: false, code: 'digest_mismatch', reason: `已有备份摘要与原版不符：${backupSha} != ${originalSha}；不覆盖，请人工核对` };
     }
@@ -808,10 +828,14 @@ export async function patchRestore({
       reason: `当前包摘要 ${currentSha} 与本工具记录（补丁版 ${patchedSha}）不匹配（已被升级或其它工具修改），拒绝覆盖`,
     };
   }
-  if (!(await exists(backup))) {
+  const backupFile = await readBackupDigest(backup);
+  if (!backupFile.exists) {
     return { ok: false, code: 'backup_missing', reason: `备份文件缺失：${backup}` };
   }
-  const backupSha = String(await sha256File(backup)).toLowerCase();
+  if (backupFile.unreadable) {
+    return { ok: false, code: 'digest_mismatch', reason: `备份存在但无法读取（${unreadableDetail(backupFile.error)}），拒绝恢复；已保留原处，请人工核对` };
+  }
+  const backupSha = backupFile.sha256;
   if (backupSha !== originalSha) {
     return { ok: false, code: 'digest_mismatch', reason: `备份摘要 ${backupSha} 与记录的原版摘要不符，拒绝恢复` };
   }

@@ -96,12 +96,13 @@ node ".scratch/{{task}}/common-release/local-only/patch.mjs" status --target "{{
 
 | 变更或证据 | 核对内容 |
 | --- | --- |
-| 档案与路由 | `local-only-routing.test.mjs`、`local-only-patch.test.mjs`、`local-only-lifecycle.test.mjs` 及本次档案测试，均在 common `tests/`；涉及补丁命令时加 `local-only-stale-state.test.mjs`（跨版本残留与 forget） |
+| 档案与路由 | `local-only-routing.test.mjs`、`local-only-patch.test.mjs`、`local-only-lifecycle.test.mjs` 及本次档案测试，均在 common `tests/`；涉及补丁命令时加 `local-only-stale-state.test.mjs`（跨版本残留与 forget）与 `local-only-unreadable-backup.test.mjs`（原版备份读不了与既有回执回归） |
 | setup 与分发 | common `tests/setup.test.mjs` 中相关 local-only 用例、`tests/release-build.test.mjs`；按实际影响选取 |
 | 真实候选 | prepare 成功、每点唯一命中、提取候选入口后 `node --check` 通过；同输入补丁输出确定 |
 | 实际包副本 | apply → status → restore，恢复摘要与本次原包一致；未替换文件及 unpacked 资源保持原样 |
 | 旧包兼容 | 识别、历史状态/候选、同包修订升级与还原仍通过；旧档案未修改时复用有效字节证据 |
 | 跨版本残留 | 旧包已打补丁后换入新包原版：status 单列 `staleState`、写命令仍拒绝；forget 预演不写，确认后清理并可重新打补丁；备份不符、新包未登记、同版本被改写、同版本重装与孤儿备份各有结论 |
+| 原版备份读不了 | 备份位置被同名目录占用时，需要读备份的 prepare、apply、restore 返回结构化拒绝且文件不变，status 标出 `unreadable` 与 `path`；备份不存在、可读相符、可读不符三种情形的回执不变。只实测了同名目录占用，无读取权限与读取中途出错需另造场景 |
 | 原生运行 | 新包无登录冷启动、官方远控不可达、网关重启恢复和 MCP 闭环；开关关闭时保留官方流程 |
 
 原生验证使用隔离包、独立数据根与专用网关。当前 lab 默认身份仍引用旧包；新包用 `setupLab`/`checkLab` 的 `packageIdentity` 显式传入已核实身份，或按 lab 现有 CLI 能力操作。lab 的身份参数不等于生产补丁 CLI 的支持清单，不能混用。
