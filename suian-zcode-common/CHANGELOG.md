@@ -10,10 +10,10 @@
 - 选区引用上限随上游取消。带 9 条以上 `conversationQuotes` 的 userInput 行原先在快照尾窗与分页结果里被降级为 `unreadable`、该行文本丢失，在增量 `row.appended` 里整帧被拒；现在三种输入都放行且文本保留。
 - 4.2.0 新增的可选字段（`inputKind`、`fileChanges` 的 `version` 与 `discontinuous`、`activeWorks[].clientId`、`parked`、`activityAvatarDismissed`、`latestFileChanges` 等）原先被旧 schema 剥离，现在在快照、增量与分页结果里保留。闭集取新值、信封多键、未知 delta op 三个反向对照仍被拒，故障码不变。
 - 新增 `vendor-build/`：入口垫片与重建脚本 `conversation-wire.mjs` 以固定 esbuild 选项构建并生成清单，`--check` 只读核对现有产物、逐个输入、提交来源与内存重建。清单的输入改按 git blob 字节登记，每条含 `gitBlobSha1`、`bytes` 与 `sha256`，LF 与 CRLF 检出得到同一结果；产物的 `outputBytes` 与 `outputSha256` 同样按 LF 字节。重建工具不进发布目录。
-- 重建工具核对构建源与声明的提交：源码根在 Git 仓库内时，`--ref` 须能解析到提交，且每个输入等于该提交下同一路径的 blob，清单记 `sourceVerified: "git"`；不在 Git 仓库内（例如导出目录）时默认拒绝，加 `--allow-unverified-source` 才继续并记为 `"unverified"`。`--check` 如实报告提交来源是否核实，空输入清单不再给出成功。
-- 新增契约测试 `tests/vendor-conversation-wire.test.mjs`，覆盖选区引用、反向对照故障码、新增可选字段保留、导出面与清单自洽；`tests/vendor-build-source.test.mjs` 覆盖来源核对与空清单拒绝。
+- 重建工具核对构建源与声明的提交：源码根在 Git 仓库内时，`--ref` 须能解析到提交，且每个输入等于该提交下同一路径的 blob，清单记 `sourceVerified: "git"`；不在 Git 仓库内（例如导出目录）时默认拒绝，加 `--allow-unverified-source` 才继续并记为 `"unverified"`。`--check` 如实报告提交来源是否核实，空输入清单不再给出成功。带工具链重建时，清单的来源核实标记随核实环境变化（导出目录上必然记为未核实），不计入清单比对；本次是否核实与标记是否不同分别报告，清单另有差异时仍然不通过。
+- 新增契约测试 `tests/vendor-conversation-wire.test.mjs`，覆盖选区引用、反向对照故障码、新增可选字段保留、导出面与清单自洽；`tests/vendor-build-source.test.mjs` 覆盖来源核对、空清单拒绝与重建比对。
 
-> **验证范围**：重建脚本先对 3.18.0 提交逐字节复现已入库的旧产物，再构建 4.2.0 产物，56 个输入的 git blob 标识、字节数与 SHA-256 已逐条对照上游仓库；来源核对加入后在上游提交的 Git 源码根上重建，产物逐字节不变，清单记为经 Git 核实，错误的提交号与被改动的输入都在写文件之前被拒。common、app-mcp、side-editor、title 四个包的 `npm test` 各运行一次并全部通过（side-editor 未含 `test:browser`），common 发布目录另经仓库根的发布校验函数核对。契约测试使用手工构造的快照、增量与分页结果，不代替 4.2.0 发行包里的真实会话；side-editor 评论状态流在真实 4.2.0 会话里的验收待用户手动操作。
+> **验证范围**：重建脚本先对 3.18.0 提交逐字节复现已入库的旧产物，再构建 4.2.0 产物，56 个输入的 git blob 标识、字节数与 SHA-256 已逐条对照上游仓库；来源核对加入后在上游提交的 Git 源码根上重建，产物逐字节不变，清单记为经 Git 核实，错误的提交号与被改动的输入都在写文件之前被拒；同一提交导出到不含 `.git` 的目录后带工具链核对，只差来源核实标记时通过并如实报未核实，清单另有差异时仍然不通过。common、app-mcp、side-editor、title 四个包的 `npm test` 各运行一次并全部通过（side-editor 未含 `test:browser`），common 发布目录另经仓库根的发布校验函数核对。契约测试使用手工构造的快照、增量与分页结果，不代替 4.2.0 发行包里的真实会话；side-editor 评论状态流在真实 4.2.0 会话里的验收待用户手动操作。
 
 ## [0.11.2] - 2026-12-04
 

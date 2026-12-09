@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -168,4 +169,70 @@ test('只读核对：不带源码根时说明未核实提交来源', async t => 
   const { out, manifestPath } = checkFixture(t);
   const report = await script.runCheck({ out, manifestPath });
   assert.match(report.sourceVerification, /未核实/);
+});
+
+// 带工具链的核对会重建，这里不加载工具链：清单里的输入与源码根里的文件一致，
+// 构建函数用桩代替，返回现有产物和只改了来源核实标记的清单。
+function rebuildFixture(t, { recorded, rebuilt }) {
+  const content = 'export const a = 1;\n';
+  const { out, manifestPath, root } = checkFixture(t, manifest => {
+    manifest.build.sourceVerified = recorded;
+    manifest.inputs = {
+      'a.ts': {
+        bytes: Buffer.byteLength(content),
+        sha256: sha256(content),
+        gitBlobSha1: createHash('sha1').update(`blob ${Buffer.byteLength(content)}\0`).update(content).digest('hex'),
+      },
+    };
+  });
+  mkdirSync(join(root, 'src'));
+  writeFileSync(join(root, 'src', 'a.ts'), content);
+  // 每次按磁盘上当前的清单与产物返回，用例改过它们后重建结果跟着变。
+  const rebuild = async () => {
+    const current = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    return { text: readFileSync(out, 'utf8'), manifest: { ...current, build: { ...current.build, sourceVerified: rebuilt } } };
+  };
+  return { out, manifestPath, sourceRoot: join(root, 'src'), rebuild };
+}
+
+test('只读核对带重建：源码根不在 Git 仓库内时，清单只差来源核实标记不算清单不一致', async t => {
+  const { out, manifestPath, sourceRoot, rebuild } = rebuildFixture(t, { recorded: 'git', rebuilt: 'unverified' });
+  const report = await script.runCheck({ out, manifestPath, sourceRoot, toolchain: 'unused', rebuild });
+  assert.deepEqual(report.inputs, { checked: 1, mismatches: [] });
+  assert.equal(report.sourceVerification.mode, 'unverified');
+  assert.equal(report.sourceVerified, false, '本次没有对照提交，仍然如实报告未核实');
+  assert.deepEqual(report.rebuild, { artifactMatched: true, manifestMatched: true, sourceVerifiedDiffers: true });
+  assert.equal(report.ok, true, report.problems.join('\n'));
+});
+
+test('只读核对带重建：除来源核实标记外还有差异时，仍然报清单不一致', async t => {
+  const { out, manifestPath, sourceRoot, rebuild } = rebuildFixture(t, { recorded: 'git', rebuilt: 'unverified' });
+  const original = await rebuild();
+  const report = await script.runCheck({
+    out, manifestPath, sourceRoot, toolchain: 'unused',
+    rebuild: async () => ({ ...original, manifest: { ...original.manifest, outputBytes: original.manifest.outputBytes + 1 } }),
+  });
+  assert.equal(report.rebuild.artifactMatched, true);
+  assert.equal(report.rebuild.manifestMatched, false);
+  assert.equal(report.ok, false);
+  assert.ok(report.problems.some(problem => /内存重建的清单与现有清单不一致/.test(problem)), report.problems.join('\n'));
+});
+
+test('只读核对带重建：源码根在 Git 仓库内时对照提交，清单与重建相符才记为已核实', { skip: !gitReady }, async t => {
+  const { src, head } = repository(t);
+  const content = 'export const a = 1;\n';
+  const { out, manifestPath, rebuild } = rebuildFixture(t, { recorded: 'git', rebuilt: 'git' });
+  // 产物的 banner 与清单的 ref 一起换成这个仓库的提交，清单登记的产物摘要随之更新。
+  const artifact = readFileSync(out, 'utf8').replace('1'.repeat(40), head);
+  writeFileSync(out, artifact);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  manifest.ref = head;
+  manifest.outputBytes = Buffer.byteLength(artifact);
+  manifest.outputSha256 = sha256(artifact);
+  manifest.inputs['a.ts'].gitBlobSha1 = git(src, 'rev-parse', head + ':a.ts');
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const report = await script.runCheck({ out, manifestPath, sourceRoot: src, toolchain: 'unused', rebuild });
+  assert.equal(report.sourceVerified, true);
+  assert.deepEqual(report.rebuild, { artifactMatched: true, manifestMatched: true, sourceVerifiedDiffers: false });
+  assert.equal(report.ok, true, report.problems.join('\n'));
 });

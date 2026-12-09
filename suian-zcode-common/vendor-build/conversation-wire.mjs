@@ -10,6 +10,8 @@
 //   node vendor-build/conversation-wire.mjs --check [--source-root <上游源码根>] [--toolchain <工具链目录>]
 //   不带 --source-root 只核对清单与现有产物，提交来源记为未核实；带 --source-root 追加逐个输入核对，源码根在 Git 仓库内时
 //   另把清单里的 blob 标识与该提交对照，对照不了就如实报告未核实；再带 --toolchain 追加内存重建比对。
+//   重建比对不计 build.sourceVerified：它记录清单生成时能否对照提交，导出目录上重建必然记 unverified；
+//   本次有没有核实看 sourceVerified，标记是否不同看 rebuild.sourceVerifiedDiffers。
 //
 // 约定：
 // - 源码树只读。入口垫片（conversation-wire.entry.ts）经 stdin 送入，相对路径以 --source-root 为基准；
@@ -233,7 +235,16 @@ async function readArtifact(out) {
   catch (error) { throw new Failure(`读不到现有产物：${error.message}`); }
 }
 
-export async function runCheck({ sourceRoot, toolchain, out, manifestPath }) {
+// build.sourceVerified 记录清单生成时能否对照提交，随核实环境变化：同一份源码，在 Git 检出里重建记 git，
+// 在导出目录里重建记 unverified。它不是输入或产物的差异，所以重建比较时单独取出来；
+// 本次有没有核实由 sourceVerification 报告，标记是否不同由 rebuild.sourceVerifiedDiffers 报告。
+const withoutSourceVerified = manifest => {
+  const { sourceVerified, ...build } = manifest.build ?? {};
+  return { ...manifest, build };
+};
+
+// rebuild 默认是真正的内存重建；测试环境没有工具链，用例注入桩来覆盖重建比较这一段。
+export async function runCheck({ sourceRoot, toolchain, out, manifestPath, rebuild = buildWire }) {
   let manifest;
   try { manifest = JSON.parse(await readFile(manifestPath, 'utf8')); }
   catch (error) { throw new Failure(`读不到清单：${error.message}`); }
@@ -282,12 +293,13 @@ export async function runCheck({ sourceRoot, toolchain, out, manifestPath }) {
 
   if (!sourceRoot || !toolchain) report.rebuild = `skipped（未提供 ${sourceRoot ? '--toolchain' : '--source-root 与 --toolchain'}）`;
   else {
-    const rebuilt = await buildWire({ sourceRoot, ref: manifest.ref, toolchain, outFile: out });
+    const rebuilt = await rebuild({ sourceRoot, ref: manifest.ref, toolchain, outFile: out });
     const artifactMatched = rebuilt.text === artifact.toString('utf8');
-    const manifestMatched = isDeepStrictEqual(rebuilt.manifest, manifest);
-    report.rebuild = { artifactMatched, manifestMatched };
+    const manifestMatched = isDeepStrictEqual(withoutSourceVerified(rebuilt.manifest), withoutSourceVerified(manifest));
+    const sourceVerifiedDiffers = rebuilt.manifest.build.sourceVerified !== (manifest.build?.sourceVerified ?? null);
+    report.rebuild = { artifactMatched, manifestMatched, sourceVerifiedDiffers };
     if (!artifactMatched) problems.push('内存重建的产物与现有产物不一致');
-    if (!manifestMatched) problems.push('内存重建的清单与现有清单不一致');
+    if (!manifestMatched) problems.push('内存重建的清单与现有清单不一致（来源核实标记不计入）');
   }
 
   report.ok = problems.length === 0;
