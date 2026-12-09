@@ -49,6 +49,7 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{{commo
 - `-ZcodeInstallDir`：用户指定的 ZCode Desktop **原安装目录**（外部应用的目标；不确定时先让用户确认，不要猜测）。
 - `-LocalOnlyWorkspace`：local-only 自动启动的工作区；省略时外部命令仍会激活开关，但自动启动不生效。
 - 仅当补丁工具 `status` 判定目标为受支持包（字节身份匹配）时放行；版本未知或摘要不符会明确报错并给诊断指引。已有网关实例时沿用既有暂停远控/安全重载纪律，本流程不迁移日常 relay 网关数据。
+- Desktop 自升级或卸载重装后，安装目录里可能留着旧版本的补丁状态与备份并挡住准备：预检报 `local-only preflight stopped: stale patch state` 并给出清理入口。Agent 不代为删除，按下表“升级遗留旧补丁状态”一行向用户交付清理步骤。
 
 **回执语义表**（区分真实状态，不把上一步当下一步）：
 
@@ -57,6 +58,8 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{{commo
 | 预检通过（`patch_state: original`） | 目标是受支持原版包，候选已准备（`local_only.state: prepared`） | 交付外部命令，向用户说明退出安排 |
 | `already_patched` | 目标已是当前版本补丁（无需再准备） | 只需激活开关与网关就绪检查 |
 | `prepared_upgrade` | 目标是旧版本补丁，升级候选已自备份准备 | 交付外部命令（apply 会自动还原后重应用） |
+| 升级遗留旧补丁状态（预检报 `preflight stopped`） | 当前包是受支持原版，但旧版本的状态记录与备份挡住了准备，setup 未做任何改动 | 请用户确认后执行 `forget --target <安装目录>` 预演并核对清单，加 `--yes` 清理，再重跑安装命令 |
+| 外部应用命令报 `REFUSED: the original backup exists but cannot be read`（退出码 11） | 原版备份的位置读不了（常见是被同名目录占用）。命令在调用补丁工具之前拒绝，`apply` 没有执行 | 请用户核对提示里指出的路径，人工处理后重新执行外部命令；Agent 不代为删除。目标已是当前补丁版时不会触发这条，问题留到还原时由工具报告 |
 | 待应用 | 外部命令已生成（`apply_script`/`restore_script`），用户尚未执行 | 等待用户关闭全部实例后自行执行 |
 | 已应用未生效 | 外部命令回执 `applied` 且 `activated:true`，但 Desktop 尚未重开 | 提示用户用原快捷方式重开 |
 | 验证就绪 | 重开后网关健康 `desktop_ready:true` 且原 Host 探针通过 | 汇报完成；仅连接不等于业务验收 |
@@ -64,6 +67,8 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{{commo
 外部命令产物在公共数据目录 `local-only/` 下：`apply-local-only.ps1`（复核身份→应用→写开关标志→回执，工具自带运行实例检查，绝不强退进程）与 `restore-local-only.ps1`（复核→按备份恢复原版→复用 setup 切回 relay 配置并关闭开关→回执）。向用户交付时说明：**先保存工作并从托盘退出该安装目录的全部 ZCode 实例，再在外部 PowerShell 执行 apply 脚本，然后用原快捷方式重开**。重开后按上表“验证就绪”检查实际模式/端点、desktop_ready 与原 Host 探针。完整还原若只完成应用恢复，回执为 `local-only-restore-incomplete`，排除网关错误后可重试；不得宣称全部恢复。
 
 补丁工具自动按平台、exe 版本和原版 asar 摘要选择随包适配档案，回执 `profileId` 标识所选方案。已 patch 包通过状态中的原版摘要识别；历史格式 1 无须手动迁移。新增版本适配后仍保留旧档案；未知包不会自动套用最新规则。不要让用户手选脚本，也不要使用已移除的 `--package-identity` 绕过支持清单。
+
+跨版本残留的清理入口是补丁工具的 `forget` 子命令：默认只预演，加 `--yes` 才删除失效的状态记录与旧版备份，不改动 `app.asar`；备份摘要与记录不符时，该文件和它的状态记录都会被保留并提示人工核对。清理之后按全新 prepare → apply 重新打补丁，旧备份不能用于还原新包。
 
 Status 传 `-ZcodeInstallDir` 可附加只读补丁状态报告（`local_only_patch` 字段）。日常排障见[debug](../debug/SKILL.md)的 local-only 故障分层。
 
@@ -98,7 +103,7 @@ Install 把网关运行文件部署到缓存外 `~/.zcode/tools/suian-zcode-comm
 
 更新后**不再重装依赖或修链接**：重跑第 2 步发布完整性检查确认新缓存就绪，再从新公共根执行 Status -ZcodeAppVersion {{app_version}}，核对 code_status、candidate_pending_activation、gateway_path_matches、protocol_update_required、upstream_update_required 与 gateway_restart_required。0.8.0 起另核 keepalive_trigger_ok：false 表示任务仍是旧形状（仅登录触发），重跑 Install/Restart 会按触发器形状比对自动重注册为登录 + 周期看护双触发器，keepalive_interval_min 为生效间隔（默认 30，`-KeepaliveIntervalMin` 可配 5-1440）。代码已变化、候选待激活（candidate_build_id 与 active_build_id 不同）、目录不匹配、协议待升级或旧进程没有指纹时安排安全重载；不要用 health.version 或仅有的连接正常来判断已加载新代码。只修改文档或 skill 时，代码指纹不变；是否重开 Desktop 看环境变更与实际连接，不能仅凭 restart_required 汇总标志决定。
 
-**已有配置 mode 为 local-only 时，升级必须补核补丁状态并交付决策**：Status 加传 `-ZcodeInstallDir`（不确定时先向用户确认安装目录），读取 `local_only_patch`，向用户交付三选一决策：受支持包按[local-only 安装](#local-only-安装zcode-3162-受支持包)迁移到 V2 补丁流程；包不受支持时按[configuration](../configuration/SKILL.md)完整还原并保持 relay；用户明确选择暂缓时，如实报告补丁未应用、local-only 未验证。保留 local-only 配置而补丁未应用时，不得把升级汇报为完成。
+**已有配置 mode 为 local-only 时，升级必须补核补丁状态并交付决策**：Status 加传 `-ZcodeInstallDir`（不确定时先向用户确认安装目录），读取 `local_only_patch`，向用户交付三选一决策：受支持包按[local-only 安装](#local-only-安装zcode-3162-受支持包)迁移到 V2 补丁流程；包不受支持时按[configuration](../configuration/SKILL.md)完整还原并保持 relay；用户明确选择暂缓时，如实报告补丁未应用、local-only 未验证。保留 local-only 配置而补丁未应用时，不得把升级汇报为完成。`local_only_patch.staleState` 非空表示 Desktop 自升级或卸载重装后留有旧版本的补丁状态：按[local-only 安装](#local-only-安装zcode-3162-受支持包)的清理步骤向用户交付 forget，不得由 Agent 自行删除。
 
 需要重载网关时，等插件调用收尾后直接执行 Restart -ZcodeAppVersion {{app_version}}，原生模式加 -NativePlugin。脚本先以切换事务锁防止并发升级，再忙退避重探：V2 下远控连接空闲（rpc_in_flight 为 0）即用升级关闭闪断，Desktop 连接层会自动重连；忙时指数退避、默认 60 秒上限（-BusyTimeoutSec 可调），超时输出 restart_deferred 与 remote_busy 并保留旧服务，稍后重试即可。旧网关健康无 rpc_in_flight 字段或 V1 协议时保守等待连接断开，用户可随时手动暂停远控让出窗口。脚本等待网关和启动器退出后才更新任务，保留端口、控制令牌、原环境备份及自定义上游；应用升级时同步协议与官方地址。单纯重载且未提供新版本时，保留已配置协议。业务安装器同时更新通知脚本的代码路径。
 

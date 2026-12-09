@@ -48,7 +48,7 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | rpc-diagnostics.mjs | RPC 失败诊断白名单、跨网关／调用方诊断 ID、受控帧元数据；不记录正文、凭据或会话标识 |
 | gateway-client.mjs | 插件默认 connectHost/probeHost，本地配置与鉴权、RPC call／listen 附着、原事件参数与释放语义及明确失败；保留网关诊断和客户端失败阶段 |
 | source-server-client.mjs | Linux Source Server 的显式同机连接；使用宿主自有鉴权和分帧，复用公共 ChannelClient，不经桌面网关 |
-| setup.ps1 / run.ps1 / run.vbs | 用户任务、变量、公共 skill；按 Desktop 版本选择 V1/V2，保留协议与迁移官方地址；任务注册登录 + 周期看护双触发器（`-KeepaliveIntervalMin` 默认 30、可配 5-1440、写入 config.json，重跑未传参沿用已装值；触发器形状不符自动重注册自愈，Status 报 keepalive_interval_min 与 keepalive_trigger_ok，0.8.0 起）；setup 按六步顺序部署候选、忙退避安全切换（升级事务锁互斥、空闲闪断或超时报 remote_busy）与失败回退；run.ps1/run.vbs 保留为源码开发直启链。LO-04 起 `-Mode local-only`（V2）按 `-ZcodeInstallDir` 补丁预检放行（仅受支持包，Invoke-PatchCli 守卫式定义供测试桩替换），准备候选后生成外部 apply/restore 命令（数据目录 `local-only/`）——setup 不执行 apply、不强退进程；local-only 默认端口 17331；切回 relay（Restart -Mode relay）删模式标志且不重写应用包 |
+| setup.ps1 / run.ps1 / run.vbs | 用户任务、变量、公共 skill；按 Desktop 版本选择 V1/V2，保留协议与迁移官方地址；任务注册登录 + 周期看护双触发器（`-KeepaliveIntervalMin` 默认 30、可配 5-1440、写入 config.json，重跑未传参沿用已装值；触发器形状不符自动重注册自愈，Status 报 keepalive_interval_min 与 keepalive_trigger_ok，0.8.0 起）；setup 按六步顺序部署候选、忙退避安全切换（升级事务锁互斥、空闲闪断或超时报 remote_busy）与失败回退；run.ps1/run.vbs 保留为源码开发直启链。LO-04 起 `-Mode local-only`（V2）按 `-ZcodeInstallDir` 补丁预检放行（仅受支持包，Invoke-PatchCli 守卫式定义供测试桩替换），准备候选后生成外部 apply/restore 命令（数据目录 `local-only/`；apply 命令调用补丁工具前先按 status 拒绝包不受支持、可清理残留与备份读不了三种情形）——setup 不执行 apply、不强退进程；local-only 默认端口 17331；切回 relay（Restart -Mode relay）删模式标志且不重写应用包 |
 | remote.mjs | 官方 relay 鉴权、workspace bridge、Channel RPC 与分层探活 |
 | auth-store.mjs | 调用方数据目录内的当前用户 DPAPI 授权存取 |
 | title-policy.mjs | 当前用户跨插件的会话锁定策略：MCP 写入，命名插件读取 |
@@ -71,7 +71,8 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | prerequisites.mjs | 两插件共用的安装检查：Node 版本、公共依赖；仅命名调用方要求 sqlite3 CLI 只读 JSON 能力 |
 | ui-capabilities.mjs | ZCode 应用版本与 MCP Apps MIME 判定；不注册业务资源或工具 |
 | vendor/ | 固定消息投影和远控协议库，见 NOTICE.md |
-| vendor/conversation-wire.js / vendor/conversation-wire.sources.json | 固定官方 V4 topic 帧组装／编码及快照／历史页 schema；登记源文件、ref 和构建 SHA，不代表安装版本逐字节一致 |
+| vendor/conversation-wire.js / vendor/conversation-wire.sources.json | 固定官方 V4 topic 帧组装／编码及快照／历史页 schema；登记源文件、ref 和构建 SHA（输入与产物都按 LF 字节），不代表安装版本逐字节一致；重建与只读核对见 vendor-build/ |
+| vendor-build/ | vendor/conversation-wire.js 的重建工具：conversation-wire.entry.ts 为再导出六个契约导出的入口垫片，经 stdin 送入，源码树只读；conversation-wire.mjs 以固定 esbuild 选项构建并生成清单，--check 只读核对现有产物、逐个输入、提交来源与内存重建。源码根在 Git 仓库内时 --ref 须能解析到提交，且每个输入等于该提交下同一路径的 blob，清单记 sourceVerified: "git"；不在 Git 仓库内（导出目录）时默认拒绝构建，加 --allow-unverified-source 才继续并记为 "unverified"，--check 如实报告未核实；带工具链的重建比对不计这个随核实环境变化的标记，另报 rebuild.sourceVerifiedDiffers。需独立工具链目录，不进发布目录，不在 npm test 运行 |
 | vendor/LICENSE-ZCode / vendor/NOTICE-ZCode-current.md / vendor/LICENSE-zod | 官方Apache-2.0完整许可／NOTICE与构建内Zod MIT许可，禁止改成自有MIT归属 |
 | SKILL.md / README.md | 源码兼容路由与公共模块接口，完整操作流程在对应 skills/ 技能 |
 | CHANGELOG.md | common 插件发行记录，版本范围与 local-only 安装及兼容边界 |
@@ -87,15 +88,19 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | local-only/lab.mjs | LO-01 lab CLI（setup/check/launch/report/teardown）：身份核对先于写入、路径归属 check、启动器启动副本并写运行记录（每次启动前重渲染，手工改 launcher 会被覆盖）、report 按 exe 枚举进程并分类回环/外部连接、teardown 只杀记录 PID 树并等待退出后清理；系统边界参数化注入供契约测试 |
 | local-only/profiles.mjs / profiles/ | 补丁随包注册表与逐包档案：按平台、exe 版本、原版 asar SHA-256 唯一精确路由；档案独立维护修订号、入口与注入实现，新增真实包保留旧档案及回归 |
 | local-only/patch-env.mjs | 通用备份/状态后缀与失败退出码；兼容转出既有 Windows 3.16.2 档案注入接口，不作为多包全局版本源 |
-| local-only/patch.mjs | status/prepare/apply/restore 统一按档案识别；格式 1 记录兼容、格式 2 绑定档案/平台；候选与目标同档案后才允许写入，旧补丁自备份升级；拒绝跨包/降级/损坏状态，保留运行实例及摘要检查 |
+| local-only/patch.mjs | status/prepare/apply/restore/forget 统一按档案识别；格式 1 记录兼容、格式 2 绑定档案/平台；候选与目标同档案后才允许写入，旧补丁自备份升级；拒绝跨包/降级/损坏状态，保留运行实例及摘要检查；跨版本残留在 status 单列并由 forget 清理（默认预演，仅当前包是已登记原版时可用，从不改动 app.asar）；原版备份存在但读不了时保留原路径：依赖备份才能继续的操作（升级候选的 prepare、全新应用与升级的 apply、restore）返回结构化拒绝，重复 apply 与 status 只如实报告，status 标出 unreadable 与路径 |
 | local-only/registry-snapshot.ps1 / registry-diff.mjs | 同用户隔离验收的注册表备份与核对（不进发布目录）：限定子树全量导出键、值名含默认值、类型与原始数据，不按内容筛选；按键和值名区分改动、新增、删除，键存在性参与比较，限定根不同拒绝比较；快照带完整性标记，读取失败或缺少标记不能得出无差异；写回不带人工确认的名单时只预览，带名单时只写回名单内改动项并先以序数比较核对当前值未被改动，名单外与新增删除只报告 |
 | tests/local-only-routing.test.mjs | 两合成包独立入口/修订号路由、历史状态/候选兼容、同包升级与还原、跨档案/降级/未知包/损坏记录拒绝且目标不写入 |
+| tests/local-only-stale-state.test.mjs | 跨版本残留契约（#247）：升级后旧状态与备份的识别、写命令仍拒绝、forget 预演与确认清理、备份不符时备份与状态记录都保留且原样重复预演与确认结论不变、备份位置被同名目录占用时 status 与 forget 返回结构化结果且文件不变、新包未登记与同版本被改写拒绝、同版本重装不算残留、孤儿备份、格式 1 状态与 CLI 用法 |
+| tests/local-only-unreadable-backup.test.mjs | 备份读不了的契约（#251）：prepare 的升级路径、apply 的全新应用与升级、restore 在备份位置被同名目录占用时返回结构化回执且文件不变；apply 重复应用沿用不拒绝的既有口径只如实报告；status 标出路径；备份不存在、可读相符、可读不符三种情形下五个命令的回执与改动前逐字一致，期望值由改动前的模块实际算出 |
 | tests/local-only-lab.test.mjs | LO-01 契约测试：目录树/启动器/清单、身份不匹配拒绝、越界路径检出、副本篡改检出、BOM 与 WQL 转义回归、teardown 只清 lab 内 |
 | tests/local-only-fixture.mjs | LO-03 提取的契约共享 fixture：真实产物锚点切片（含 v2 注入点）与合成 asar 构造；顶层预置压缩名占位（let b2）防注入体向模块顶层引入裸 var 的回归 |
 | tests/local-only-patch.test.mjs | LO-02 契约测试：真实锚点切片注入与 ESM 语法检查、asar 往返/确定性/unpacked 保留、fuse wire 解析、status 三态、身份/锚点失配拒绝、apply 全链与重复识别、运行实例拒绝、restore 摘要核对与目标变化拒绝 |
 | tests/local-only-lifecycle.test.mjs | LO-03 生命周期契约：v2 注入点输出与原版失败契约（官方路径零改写、开关关闭零行为变化）、P1 门控 vm 三态与回环约束、P6 自动启动 vm 行为（幂等/重试/零启动）、v1→v2 升级三路径 |
 | tests/local-only-registry.test.mjs | 注册表快照契约：合成快照覆盖两个 .ico 之间变化、exe 改 .ico 与删除的区分、类型变化与新增/删除归类、限定根不一致拒绝、QWORD 相邻大整数与不安全形式、不完整快照与空键增删；Windows 下在随机临时子键做真实往返：预览不写入、名单内才写回、另一程序的更新保留、当前值已变或仅大小写不同则跳过、不完整差异拒绝写回、QWORD 无损往返 |
 | tests/local-only-<版本>.test.mjs | 逐包档案契约：精确身份路由、摘要不符拒绝、旧档案保留、P1/P6 运行体 vm 行为；3.17.1 起含真实锚点切片全链注入与 node --check 语法验证 |
+| tests/vendor-conversation-wire.test.mjs | 固定协议库契约：选区引用 8 与 9 条在快照尾窗、分页结果、增量里放行且文本保留，三个反向对照的故障码不变，4.2.0 新增可选字段与评论状态流依赖的字段不被剥离，导出面与装配预算常量，清单自洽（git blob 口径、输入数、产物摘要、banner 提交号与来源核实标记） |
+| tests/vendor-build-source.test.mjs | 重建脚本的来源核对：用临时 Git 仓库覆盖正确提交通过、解析不到的提交号被拒、被改动的输入被拒、不在 Git 仓库内的源码根记为未核实、构建门禁先于工具链且不写文件；只读核对不对空输入清单给出成功；带重建的核对把来源核实标记单独报告，只差这个标记不算清单不一致。不构建，不需要工具链（重建函数用桩注入） |
 | package.json / package-lock.json | 固定 Node/ws 版本与测试入口 |
 | docs/ | [共享运行时与 Release 规格](docs/shared-runtime-release-spec.md)、[开票索引](docs/shared-runtime-release-tickets.md)及脱敏验证证据；历史与本次验证分开 |
 | docs/client-contract.md | PKG-01 公共加载契约：锚点事实、定位规则、失败分类、导出清单、release.json 与构建输入说明及业务迁移指引 |

@@ -108,7 +108,8 @@
 - **根因**：`title-policy.mjs` 等公共实现用 `os.homedir()` 取默认目录；真实宿主里 MCP 子进程继承宿主 env（lab Desktop 进程树的 HOME=lab home），独立验证进程没继承就落到日常主目录。
 - **解法**：独立验证时给 CLI 进程显式注入 `HOME`/`USERPROFILE` 指向 lab home（与 `ZCODE_PLUGIN_DATA` 一同注入）；收尾用目录 mtime 复核日常 `session-titles` 无新写入。
 - **推论**：插件进程内 `connectHost` 的默认网关配置同样按 `homedir()` 解析。lab 里必须另有 `<lab>/home/.zcode/tools/suian-zcode-gateway/config.json`；只放 `<lab>/gateway/config.json` 时，side-editor 的评论状态报"公共网关健康检查失败"。
-- **来源**：LO-05（[MCP 闭环证据](../../../../suian-zcode-app-mcp/docs/local-only/05-mcp-closure-evidence.md) §4）；LO-07 补网关配置落点（[LO-07 证据](../../../../suian-zcode-app-mcp/docs/local-only/07-editor-acceptance-evidence.md) §2）。
+- **环境来源补充**（Windows 4.2.0）：从日常 Desktop 的工具 shell 派生验证进程时，进程环境里还带着日常会话变量（指向日常宿主管道的端点与令牌、日常会话标识、日常项目目录等），在其上叠加 lab 变量并不能清除它们。做法是只保留系统级变量（`PATH`、`SystemRoot`、临时目录等），再叠加 `lab-env.json` 的值与 `ZCODE_PLUGIN_ROOT`、`ZCODE_PLUGIN_DATA`。另外，MCP SDK 的 `StdioClientTransport` 默认只给子进程一套精简环境，不会透传 `ZCODE_PLUGIN_DATA`，必须显式传 `env`，否则服务入口以 `anchor_missing` 退出。
+- **来源**：LO-05（[MCP 闭环证据](../../../../suian-zcode-app-mcp/docs/local-only/05-mcp-closure-evidence.md) §4）；LO-07 补网关配置落点（[LO-07 证据](../../../../suian-zcode-app-mcp/docs/local-only/07-editor-acceptance-evidence.md) §2）；环境来源补充见 [Windows 4.2.0 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/21-windows-4.2.0-candidate.md#隔离原生验收)。
 
 ## K16 lab CLI 会话库落点是 ZCODE_SESSION_DB_PATH
 
@@ -237,7 +238,8 @@
 - **证据**：宿主日志记录 `auto-updater proxy mode=direct`，并读到远端版本。外部连接与更新检查时间线吻合，未经逐包确认；远控 TCP 和网关健康数据显示，远控仍只使用回环，网关未连接上游。
 - **解法**：分别记录远控与应用更新的网络证据。用回环连接和网关 `upstream_connected` 核对本地链路；若要验证完全离线，需要在隔离环境单独限制外网并核对更新请求确实失败。
 - **4.1.2 补充**：Windows `4.1.2.11125` 行为相同。按 PID 归属后，外部连接全部来自 Chromium 网络服务子进程（`--type=utility`，`--utility-sub-type=network.mojom.NetworkService`），本地地址是 TUN 网卡的 `198.18.0.1`；主进程只有到 lab 网关的回环连接。判读时先按进程类型分开，再下结论。
-- **来源**：[Windows 4.0.0 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/19-windows-4.0.0-candidate.md#隔离原生验收)；[Windows 4.1.2 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/20-windows-4.1.2-candidate.md#隔离原生验收)。
+- **4.2.0 补充**：Windows `4.2.0.11320` 的副本除网络服务子进程外，主进程自身也会每隔数分钟对外发起持续 3 至 4 秒的 443 连接。在不执行任何探针的 60 秒基线观察里出现两次，目标分别是 TUN 网段地址和一个公网地址；宿主日志没有对应记录，用途未确证。这类连接持续时间短，单次快照可能恰好漏掉，不能据此写“主进程只有回环连接”；先做按秒的时序观察，再分别下结论。
+- **来源**：[Windows 4.0.0 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/19-windows-4.0.0-candidate.md#隔离原生验收)；[Windows 4.1.2 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/20-windows-4.1.2-candidate.md#隔离原生验收)；[Windows 4.2.0 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/21-windows-4.2.0-candidate.md#隔离原生验收)。
 
 ## K33 注册表快照：全树递归搜索不可用；限定子树全量做前后差，内容筛选不能当恢复判据
 
@@ -246,3 +248,9 @@
 - **解法**：用 `local-only/registry-snapshot.ps1 -Out` 在预先限定的子树内**全量**导出键、值名（含默认值）、类型与原始数据，不按内容筛选；字符串匹配只走 `-Needle` 在摘要里计数，用于定位关注项。用 `local-only/registry-diff.mjs` 按键和值名比较存在性、类型与原始数据，区分改动、新增、删除；键路径与值名是两个独立字段，名称里可以合法地含有 `|`，差异索引与写回名单都按"键路径 → 值名"两级匹配，不能把两者拼成一个字符串当身份：`(…\a, b|c)` 与 `(…\a|b, c)` 拼接后相同，会漏报改动并让名单外的项被写回；限定根或深度不同的两次快照拒绝比较。快照自带完整性标记与键清单：键路径（含没有任何值的空键）单独入快照并参与比较，整个根消失或空键增删都体现为差异；子键读取失败记入错误并让快照标记为不完整，任一份不完整的比较不能得出"无差异"，写回也拒绝基于它的差异，且写回端自己要求差异文件带显式且为空的 `incomplete` 数组：旧版比较器产出的差异没有该字段，缺失、`null` 或非数组都不能筛成空数组放行，须在打开任何键之前拒绝；达到深度上限的键记为截断，只记录，不算不完整。写回用 `-Apply <diff.json>`：全量差异不区分改动归属，别的程序在两次采集之间更新自己已有的值也会出现在改动里，且同样能通过"当前值仍等于事后快照"的核对，所以不带 `-Allow <allowlist.json>`（人工确认属于副本的键值名单）时只预览、不写任何值；带名单时只写回名单内的改动项，写回前核对当前值仍等于事后快照记录，否则跳过并报告；名单外的改动、新增与删除的值只报告，不自动处理。写回后再全量快照一次并比较，只有全量零差异才能写"已恢复"；拿不到全量快照时，结论只能写"已知匹配项一致"。Windows `4.1.2.11125` 首轮用的是筛选快照：副本改写的恰是协议命令 1 个、右键菜单命令 2 个与图标 2 个，恢复后筛选快照零差异；事后用全量快照按本轮副本目录片段搜索为 0，因无事前全量基线，不据此宣称完全恢复。契约测试 `tests/local-only-registry.test.mjs` 用合成快照覆盖上述情形，并在 `HKCU\Software` 的随机临时子键做真实往返。PowerShell 5.1 下 `@($genericList)` 会抛 `Argument types do not match`，改用 `.ToArray()`；循环变量不要与带 `[string[]]` 约束的参数同名（变量名不区分大小写），否则循环变量被转回单元素数组，拿它当字典键会无法序列化。REG_QWORD 以有符号 Int64 的十进制字符串交接，JSON 数字在 2^53 以上无法区分相邻值；PowerShell 的注册表 provider 把最高位置位的 QWORD 返回成 UInt64，核对统一走 .NET `GetValue`。写回前核对当前值与事后快照用区分大小写的序数比较，PowerShell 的 `-ne` 对字符串默认忽略大小写，键与值名才按不区分大小写匹配。
 - **边界**：只覆盖脚本列出的子树。快照里可能含有指向早已不存在的旧 lab 副本的 CLSID 值（此前验证的残留），不属于当轮改写，不要顺手修改。
 - **来源**：[Windows 4.1.2 隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/20-windows-4.1.2-candidate.md#隔离原生验收)；注册表隔离边界见 [启动器诊断 §5](../../../../suian-zcode-app-mcp/docs/local-only/08-launcher-diagnostics.md#5-windows-注册表隔离边界)。
+
+## K34 `lab.mjs check` 要在打补丁之前执行
+
+- **事实**：`checkLab` 把副本 `app.asar` 摘要与 `lab-manifest.json` 记录的原版摘要比对。打补丁后副本摘要变为补丁版，`copy:app.asar` 一项会报“与清单不一致（可能被篡改）”；`launch` 不做这项比对，不影响启动。
+- **解法**：顺序固定为 `setup → check → prepare / apply → launch`。打补丁后需要核对身份时用补丁工具的 `status`，它按状态记录识别补丁版。
+- **来源**：`suian-zcode-common/local-only/lab.mjs` 的 `checkLab`。Windows 4.2.0 验收按此顺序执行，打补丁前 21 项全过（[隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/21-windows-4.2.0-candidate.md#隔离原生验收)）；没有在打补丁后重复执行 `check`，报错形态依据源码。

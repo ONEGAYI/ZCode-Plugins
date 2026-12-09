@@ -247,12 +247,26 @@ if (-not $status.ok -or -not $status.supported) {
     Write-Output 'Nothing was changed. Diagnosis: run the local-only patch tool status or follow the local-only debug skill.'
     exit 10
 }
+# 升级遗留的旧版本补丁状态会挡住 apply；外部命令不自动删除，提示先清理（#247）。
+if ($status.PSObject.Properties['staleState'] -and $null -ne $status.staleState -and $status.staleState.cleanupAvailable) {
+    Write-Output ('REFUSED: stale patch state left by an older ZCode build (recorded ' + [string]$status.staleState.recordedExeFileVersion + ', installed ' + [string]$status.package.exeFileVersion + ').')
+    Write-Output 'Nothing was changed. Clean up first: run the local-only patch tool with forget --target <install dir> to preview, add --yes to remove the stale files, then rerun setup.'
+    exit 11
+}
 # 2) 应用补丁：原版或旧版本补丁目标走 apply（内含运行实例检查与备份验证；旧版本补丁由工具
 #    自动 restore 后重应用新候选，即 v1→v2 升级）；已是当前补丁版且无可用升级时才跳过。
 $patchInfo = if ($status.PSObject.Properties['patchInfo']) { $status.patchInfo } else { $null }
 $upgradeAvailable = ($null -ne $patchInfo -and $null -ne $patchInfo.PSObject.Properties['upgradeAvailable'])
 $applied = 'already'
 if ($status.patchState -ne 'patched' -or $upgradeAvailable) {
+    # 原版备份位置存在但读不了（例如被同名目录占用）：补丁工具会拒绝 apply，提前说明（#251）。
+    # 已是当前补丁版、不需要调用 apply 时不拦：激活开关与备份无关，备份的问题留到还原时由工具报告。
+    if ($status.PSObject.Properties['backup'] -and $null -ne $status.backup -and $status.backup.PSObject.Properties['unreadable'] -and $status.backup.unreadable) {
+        $backupPath = if ($status.backup.PSObject.Properties['path']) { [string]$status.backup.path } else { 'the original backup of app.asar' }
+        Write-Output ('REFUSED: the original backup exists but cannot be read, for example because a directory occupies that path: ' + $backupPath)
+        Write-Output 'Nothing was changed. Check that path, then rerun this script.'
+        exit 11
+    }
     $apply = Invoke-Patch @('apply', '--target', $target, '--candidate', $candidate)
     if (-not $apply.ok) {
         Write-Output ('FAILED: patch apply failed (' + $apply.code + '): ' + $apply.reason)
@@ -300,7 +314,7 @@ try {
     exit 14
 }
 # 4) 回执。
-[ordered]@{ ok=$true; action='local-only-restored'; restored=$(if ($null -eq $restore) { 'already_original' } else { 'restored' }); restoredAsarSha256=$(if ($null -eq $restore) { $status.package.appAsarSha256 } else { $restore.restoredAsarSha256 }); gateway_mode=$modeReceipt.mode; target=$target; next_steps='Reopen ZCode with the original shortcut; the package and gateway relay mode are restored.' } | ConvertTo-Json -Compress
+[ordered]@{ ok=$true; action='local-only-restored'; restored=$(if ($null -eq $restore) { 'already_original' } else { 'restored' }); restoredAsarSha256=$(if ($null -eq $restore) { $status.package.appAsarSha256 } else { $restore.restoredAsarSha256 }); gateway_mode=$modeReceipt.mode; target=$target; stale_patch_state=$(if ($status.PSObject.Properties['staleState'] -and $null -ne $status.staleState) { [string]$status.staleState.kind } else { $null }); next_steps='Reopen ZCode with the original shortcut; the package and gateway relay mode are restored.' } | ConvertTo-Json -Compress
 '@
     $render = {
         param([string]$template)
@@ -501,7 +515,13 @@ if ($Action -in @('Install', 'Restart') -and $Mode -eq 'local-only' -and $RelayP
     if (-not $localOnlyPreflight.supported) {
         $reasonParts = @()
         if ($localOnlyPreflight.PSObject.Properties['mismatches'] -and $localOnlyPreflight.mismatches) { $reasonParts += @($localOnlyPreflight.mismatches) }
+        # 旧版本补丁状态挡住选档时，工具会说明当前包是否已登记；一并透出，避免被误读为“新版不支持”。
+        if ($localOnlyPreflight.PSObject.Properties['staleState'] -and $null -ne $localOnlyPreflight.staleState -and $localOnlyPreflight.staleState.reason) { $reasonParts += @([string]$localOnlyPreflight.staleState.reason) }
         throw ('target ZCode package is not supported for local-only (byte identity mismatch): ' + ($reasonParts -join '; ') + '. Only the registered byte-identical package is supported; other 3.16 builds must not be patched. Nothing was changed. Diagnosis: follow the local-only debug skill.')
+    }
+    # 升级遗留的旧版本补丁状态会挡住 prepare 与 apply：预检停下并给出清理入口，setup 不自动删除（#247）。
+    if ($localOnlyPreflight.PSObject.Properties['staleState'] -and $null -ne $localOnlyPreflight.staleState -and $localOnlyPreflight.staleState.cleanupAvailable) {
+        throw ('local-only preflight stopped: stale patch state left by an older ZCode build (recorded ' + [string]$localOnlyPreflight.staleState.recordedExeFileVersion + ', installed ' + [string]$localOnlyPreflight.package.exeFileVersion + '). Nothing was changed. Clean up first: run the local-only patch tool with forget --target <install dir> to preview, add --yes to remove the stale files, then rerun setup. Diagnosis: follow the local-only debug skill.')
     }
     $patchInfo = if ($localOnlyPreflight.PSObject.Properties['patchInfo']) { $localOnlyPreflight.patchInfo } else { $null }
     $upgradeAvailable = $null -ne $patchInfo -and $null -ne $patchInfo.PSObject.Properties['upgradeAvailable']
@@ -545,6 +565,7 @@ if ($Action -eq 'Status') {
         $patchSummary = [ordered]@{ ok = [bool]$patchReport.ok }
         if ($patchReport.PSObject.Properties['supported']) { $patchSummary['supported'] = [bool]$patchReport.supported }
         if ($patchReport.PSObject.Properties['patchState']) { $patchSummary['patchState'] = $patchReport.patchState }
+        if ($patchReport.PSObject.Properties['staleState'] -and $null -ne $patchReport.staleState) { $patchSummary['staleState'] = $patchReport.staleState }
         if ($patchReport.PSObject.Properties['patchInfo'] -and $null -ne $patchReport.patchInfo) { $patchSummary['patchInfo'] = $patchReport.patchInfo }
         if ($patchReport.PSObject.Properties['mismatches'] -and $patchReport.mismatches) { $patchSummary['mismatches'] = @($patchReport.mismatches) }
         if ($patchReport.PSObject.Properties['reason'] -and $patchReport.reason) { $patchSummary['reason'] = [string]$patchReport.reason }

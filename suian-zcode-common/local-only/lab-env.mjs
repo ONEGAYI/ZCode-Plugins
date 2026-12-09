@@ -8,7 +8,7 @@
 //   因此 ZCODE_DATA_BASE_DIR 指向 .zcode 的父目录（lab home），不是 .zcode 本身。
 // - desktop/src/main/desktopRuntimeEnv.ts：dataBaseDir !== homedir() 时 Desktop 经 host env 注入
 //   ZCODE_DATA_BASE_DIR；ZCODE_DESKTOP_USER_DATA_DIR 决定 Electron userData，单实例锁按 userData 派生。
-// - desktop/src/main/index.ts:898/930：ZCODE_WEB_REMOTE_CONTROL_RELAY_WS_URL 是 relay 地址最高优先级
+// - desktop/src/main/index.ts:1197-1198（4.2.0 快照 82a618d4）：ZCODE_WEB_REMOTE_CONTROL_RELAY_WS_URL 是 relay 地址最高优先级
 //   覆盖；日常 HKCU 将其指向 127.0.0.1:17329 日常网关，副本必须显式清除，避免继承。
 
 import { join, resolve } from 'node:path';
