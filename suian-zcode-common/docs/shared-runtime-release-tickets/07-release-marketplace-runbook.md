@@ -87,7 +87,7 @@ Latest 标记不与解除预发布合并成一次请求：GitHub 规定草稿和
 
 发布命令在建草稿前自动生成 `zcode-plugins-offline-windows-x64.zip`：本轮更新用已落盘的 ZIP，首次组包时核对其发布契约（门禁摘要一致不表示组装校验成功）；其余插件按候选清单的固定 URL 和 SHA-256 取回原发布 ZIP，不重新构建、不联动升版。四包的完整性、common API 和最低版本不兼容时停止。
 
-离线包包含四个插件目录、本地市场清单、包根 `AGENTS.md` 和一份官方便携 Node.js、`sqlite3`。发布机需能匿名访问 GitHub、Node.js 和 SQLite 的资产地址；运行时版本与上游摘要固定在 `release-offline.mjs`，升级时同步更新。离线 ZIP 落在本轮 `zips/offline-*/` 的独立目录，首次写入远端草稿前即记录凭证。保留输出目录内的 `publish-<tag>.json` 及记录指向的 ZIP，用原参数续作，不重复制包。已公开版本缺任何本轮资产时停止，不补传或覆盖。
+离线包包含四个插件目录、本地市场清单、包根 `AGENTS.md` 和一份官方便携 Node.js、`sqlite3`。除本轮构建的插件 ZIP 外，离线包素材必须优先取本地缓存：运行时包和未变插件的已发布 ZIP，缓存里有与钉定摘要一致的文件就不联网；没有、读不了或摘要不符才从固定地址下载，核对摘要后写回缓存，缓存写不进去不影响发版。全部命中时不联网也能组包。缓存默认在 `~/.cache/zcode-plugins/release/`，与工作树无关：运行时包放在其下的 `runtime/<算法>/<摘要>/<原文件名>`，插件 ZIP 放在 `plugins/<算法>/<摘要>/<原文件名>`；用环境变量 `ZCODE_PLUGINS_RELEASE_CACHE` 可改位置。运行时版本与上游摘要固定在 `release-offline.mjs`，升级即换摘要，不会误用旧包；每个包取自缓存还是联网记在命令报告的 `report.archiveSources`。离线 ZIP 落在本轮 `zips/offline-*/` 的独立目录，首次写入远端草稿前即记录凭证。保留输出目录内的 `publish-<tag>.json` 及记录指向的 ZIP，用原参数续作，不重复制包。已公开版本缺任何本轮资产时停止，不补传或覆盖。
 
 真实 GitHub 操作使用 `createGithubRestApi({owner, repo, token})`；**创建/发布 Release、推送 tag、切换正式市场清单均须另行发布授权**。自动化测试的 GitHub 写操作均使用模拟 API。仓库 Release 不可变性设置须在实际发布前人工读取确认，脚本不擅自修改仓库设置。已发布资产不删除重传：字节需变更时使用新版本与新 tag。
 

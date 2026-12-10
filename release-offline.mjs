@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateMarketplaceEntry } from './release-marketplace.mjs';
 import { PLUGIN_ORDER } from './release-orchestrate.mjs';
@@ -32,8 +32,41 @@ const RUNTIME_SOURCES = [
   },
 ];
 
+// 离线包素材的本地缓存目录：默认在用户目录下，与工作树无关，换工作树发版也能复用。
+export function defaultReleaseCacheDir({ env = process.env, home = homedir() } = {}) {
+  return env.ZCODE_PLUGINS_RELEASE_CACHE || join(home, '.cache', 'zcode-plugins', 'release');
+}
+
+// 缓存优先：缓存里的文件与钉定摘要一致才用，此时不联网；没有、读不了或摘要不符才下载。
+// 下载内容照旧核对摘要，不符按 mismatch 报错，既不进离线包也不进缓存。缓存写不进去不影响组包。
+async function cachedArchive(kind, { url, algorithm, digest, mismatch, ...detail }, { cacheDir, download, onSource }) {
+  const path = cacheDir && join(cacheDir, kind, algorithm, digest, basename(new URL(url).pathname));
+  const report = extra => onSource?.({ kind, ...detail, url, algorithm, digest, ...extra });
+  let bytes = null;
+  if (path) {
+    bytes = await readFile(path).catch(() => null);
+    if (bytes && createHash(algorithm).update(bytes).digest('hex') !== digest) bytes = null;
+  }
+  if (bytes) {
+    report({ source: 'cache' });
+    return bytes;
+  }
+  bytes = await download(url);
+  if (createHash(algorithm).update(bytes).digest('hex') !== digest) throw new Error(mismatch);
+  let stored = false;
+  if (path) {
+    try {
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, bytes);
+      stored = true;
+    } catch { /* 缓存只用来省下载，写不进去时字节已在手 */ }
+  }
+  report({ source: 'download', stored });
+  return bytes;
+}
+
 export async function buildOfflineReleaseAsset({
-  marketCandidate, zips, download, outDir, agentsText, runtimeSources = RUNTIME_SOURCES,
+  marketCandidate, zips, download, outDir, agentsText, runtimeSources = RUNTIME_SOURCES, cacheDir, onArchiveSource,
 }) {
   const entries = marketCandidate.plugins;
   if (marketCandidate.name !== OFFLINE_MARKETPLACE || entries.length !== PLUGIN_ORDER.length) {
@@ -60,7 +93,11 @@ export async function buildOfflineReleaseAsset({
     const installed = [];
     for (const { name, version, source, dependencies } of ordered) {
       const local = zips.find(zip => zip.name === name);
-      const bytes = local ? (local.zipPath ? await readFile(local.zipPath) : local.bytes) : await download(source.url);
+      // 本轮构建的插件用已落盘的 ZIP，不进缓存；其余插件按已发布地址取回，缓存优先。
+      const bytes = local
+        ? (local.zipPath ? await readFile(local.zipPath) : local.bytes)
+        : await cachedArchive('plugins', { url: source.url, algorithm: 'sha256', digest: source.sha256,
+          mismatch: `离线包插件 ZIP 摘要不匹配：${name}@${version}`, name, version }, { cacheDir, download, onSource: onArchiveSource });
       if (createHash('sha256').update(bytes).digest('hex') !== source.sha256) {
         throw new Error(`离线包插件 ZIP 摘要不匹配：${name}@${version}`);
       }
@@ -96,10 +133,8 @@ export async function buildOfflineReleaseAsset({
     if (!check.ok) throw new Error(`离线包配套检查失败：${JSON.stringify(check.issues)}`);
 
     for (const { url, algorithm, digest, files } of runtimeSources) {
-      const bytes = await download(url);
-      if (createHash(algorithm).update(bytes).digest('hex') !== digest) {
-        throw new Error(`离线包运行时 ZIP 摘要不匹配：${url}`);
-      }
+      const bytes = await cachedArchive('runtime', { url, algorithm, digest, mismatch: `离线包运行时 ZIP 摘要不匹配：${url}` },
+        { cacheDir, download, onSource: onArchiveSource });
       await writeFile(temporaryZip, bytes);
       for (const [entry, target] of Object.entries(files)) {
         const path = join(bundle, target);

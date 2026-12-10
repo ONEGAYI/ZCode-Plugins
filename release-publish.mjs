@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import { createGithubRestApi, hasVerifiedDownload, promoteRelease, runReleasePipeline } from './release-github.mjs';
 import { checkVersionConsistency, generateMarketplaceCandidate, validateMarketplaceEntry } from './release-marketplace.mjs';
-import { buildOfflineReleaseAsset, OFFLINE_MARKETPLACE } from './release-offline.mjs';
+import { buildOfflineReleaseAsset, defaultReleaseCacheDir, OFFLINE_MARKETPLACE } from './release-offline.mjs';
 import { gateCommitInputs, PLUGIN_ORDER, RECORD_NAME } from './release-orchestrate.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -23,6 +23,7 @@ async function writeJson(path, value) {
 
 export async function main(argv = process.argv.slice(2), {
   repoRoot = root, token = process.env.GH_TOKEN, fetchImpl = fetch, prepareOffline = buildOfflineReleaseAsset,
+  cacheDir = defaultReleaseCacheDir(),
 } = {}) {
   const { values } = parseArgs({ args: argv, options: {
     out: { type: 'string', default: '.scratch/release' },
@@ -149,13 +150,17 @@ export async function main(argv = process.argv.slice(2), {
     if (!response.ok) throw Object.assign(new Error(`下载失败：HTTP ${response.status} ${url}`), { httpStatus: response.status });
     return Buffer.from(await response.arrayBuffer());
   };
+  // 离线包素材必须优先取本地缓存；每个包取自缓存还是联网记入报告。
+  const archiveSources = [];
   try {
     const result = await runReleasePipeline({
       state, githubApi, download, zips, releaseTag, candidateCommit, marketCandidate,
       authorize: { publish: values.publish === true }, releaseMetadata: { name: values.title, body },
-      prepareOffline: inputs => prepareOffline({ ...inputs, agentsText, outDir: join(outDir, 'zips') }),
+      prepareOffline: inputs => prepareOffline({ ...inputs, agentsText, outDir: join(outDir, 'zips'), cacheDir,
+        onArchiveSource: info => archiveSources.push(info) }),
       persistState,
     });
+    if (archiveSources.length) result.report.archiveSources = archiveSources;
     if (!result.error && result.state.stage === 'market-ready') {
       const verifiedPath = join(outDir, `marketplace.verified-${releaseTag}.json`);
       await writeJson(verifiedPath, marketCandidate);
