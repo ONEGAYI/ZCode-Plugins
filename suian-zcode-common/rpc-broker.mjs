@@ -326,6 +326,8 @@ export function createRpcBroker({ bootstrap, sendDesktop, sendPhone, bridgeTimeo
       socket.on('close', () => { localPeers.delete(peer); cancelPeer(peer); });
     },
     phoneDisconnected() { if (phone) { const ended = phone; phone = undefined; cancelPeer(ended); } },
+    // 网关据此决定能否更换 Desktop 侧的终端归属：桥仍被持有时换归属会让 Desktop 结束这座在用的桥。
+    hasBridge: () => Boolean(physical),
     // 忙判定 = 请求在飞（call/取消/排队 initialize）+ 未完成的共享桥初始化 + 手机远端透传盲区；
     // 订阅型路由与纯连接不计。透传期间网关看不到请求/应答边界，保守按忙，手机断开或切回本地工作区后解除；
     // 桥初始化有 bridgeTimeoutMs 上界，超时或失败即释放。

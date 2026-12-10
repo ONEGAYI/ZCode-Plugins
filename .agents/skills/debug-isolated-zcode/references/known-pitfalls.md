@@ -254,3 +254,10 @@
 - **事实**：`checkLab` 把副本 `app.asar` 摘要与 `lab-manifest.json` 记录的原版摘要比对。打补丁后副本摘要变为补丁版，`copy:app.asar` 一项会报“与清单不一致（可能被篡改）”；`launch` 不做这项比对，不影响启动。
 - **解法**：顺序固定为 `setup → check → prepare / apply → launch`。打补丁后需要核对身份时用补丁工具的 `status`，它按状态记录识别补丁版。
 - **来源**：`suian-zcode-common/local-only/lab.mjs` 的 `checkLab`。Windows 4.2.0 验收按此顺序执行，打补丁前 21 项全过（[隔离原生验收](../../../../suian-zcode-app-mcp/docs/local-only/21-windows-4.2.0-candidate.md#隔离原生验收)）；没有在打补丁后重复执行 `check`，报错形态依据源码。
+
+## K35 同码不同路：桥还在用，归属被换掉
+
+- **症状**：本地客户端接入时以 `gateway_rpc_protocol_error` 失败，诊断 `bridge-degraded / terminal-owner-ended`，`bridgeReady=true`、`bridgeInitialized=true`、`localClients=1`，客户端停在 attach。与 K30 是同一个 `bridgeReason`，但失效通知命中的是正在使用的桥，不是空闲后复用的旧桥。
+- **根因**：网关对 Desktop 侧终端归属的记录，与它实际持有的桥不同步。Desktop 收到带不同身份的 bootstrap 就换归属并结束当前桥。三个入口：手机不带页面身份建桥时，网关没有归属可继承，又只在有本地客户端时才生成归属，留下无主桥；本地客户端在内部会话查询未结束时离开，桥按 K30 的修复保留到查询结束，归属却在最后一个本地连接离开时就被释放；手机更换终端但保持配对，归属被清空而手机的桥还在。
+- **解法**：网关自己发起的握手与建桥没有归属可继承时认领一个；归属与物理桥同生命周期，持有桥期间冻结，桥释放后才换。排障先读 Desktop 主进程日志：传输状态切换、运行时失败、停止窗口运行时都有记录，日志完整且三者都没有记录，才是归属被 bootstrap 换掉；这一判别只在两条已核对的日志上验证过，不能套到所有同码记录。
+- **来源与边界**：已安装的 Desktop 4.2.0 主进程代码与 v4.0.0 源码快照逐句核对；契约夹具复现；诊断与线上同码记录只在按字段各自统计的范围里相同，没有做逐条对应，同码也不等于同根因。手机页面当时是否不带页面身份没有直接采集，由排除法反推。没有用隔离宿主、真实手机或官方 relay 验证；3.17.2 时期的同码失败没有 Desktop 日志，未核实。[证据](../../../../suian-zcode-common/docs/terminal-owner-bridge-evidence.json)，[更新日志](../../../../suian-zcode-common/CHANGELOG.md)。

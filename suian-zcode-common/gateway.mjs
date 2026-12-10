@@ -89,7 +89,7 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
     socket.on('close', () => {
       connection.localClients.delete(socket);
       if (active !== connection) return;
-      if (!connection.localClients.size && !connection.phonePaired) connection.desktopTerminalClientSessionId = undefined;
+      if (!connection.phonePaired) connection.releaseOwner();
       connection.paired = connection.authenticated && (mode === 'local-only' || connection.phonePaired || connection.localClients.size > 0);
       if (!connection.paired && connection.authenticated) connection.sendPairStatus(connection.lastPairAck.pair_status);
     });
@@ -135,8 +135,9 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
       if (relayProtocolVersion !== 2 || !['bootstrap-request', 'workspace-bridge-open'].includes(payload.zcode_type)) return payload;
       // 纯手机页面换代仍交给 Desktop 释放旧 owner 的终端资源；内部握手不主动换绑。
       if (phoneBootstrap && !connection.localClients.size) connection.desktopTerminalClientSessionId = undefined;
-      const id = connection.desktopTerminalClientSessionId ?? connection.terminalClientSessionId
-        ?? (connection.localClients.size ? randomUUID() : undefined);
+      // 网关自己发起的握手与建桥没有归属可继承时认领一个：无主桥会被下一个带身份的 bootstrap 结束（#255）。
+      // 手机自己的 bootstrap 仍按原样处理，无本地使用者时由它恢复页面归属切换。
+      const id = connection.desktopTerminalClientSessionId ?? connection.terminalClientSessionId ?? (phoneBootstrap ? undefined : randomUUID());
       if (!id) return payload;
       connection.desktopTerminalClientSessionId = id;
       return { ...payload, terminalClientSessionId: id };
@@ -144,6 +145,9 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
     connection.sendDesktop = payload => sendData(desktop, withTerminalOwner(payload));
     connection.broker = createRpcBroker({ bootstrap: () => requestBootstrap(connection), bridgeTimeoutMs, onError: reportError,
       sendDesktop: connection.sendDesktop, sendPhone: payload => { if (upstream?.readyState === WebSocket.OPEN) sendData(upstream, payload); } });
+    // 归属与物理桥同生命周期：网关仍持有桥时冻结归属，桥释放后才由下一次握手建立新归属（#255）。
+    // 最后一个本地连接离开不等于桥已无人使用，已离开客户端未结束的内部查询仍在使用这座桥。
+    connection.releaseOwner = () => { if (!connection.localClients.size && !connection.broker.hasBridge()) connection.desktopTerminalClientSessionId = undefined; };
     active = connection;
     const queued = [];
     const rejectPending = (error) => {
@@ -241,27 +245,33 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
       onTraffic({ from: 'upstream', type: message?.type ?? null, zcodeType: message?.payload?.zcode_type ?? null, pairStatus: message?.pair_status ?? null, local: false });
       if (message?.type === 'auth_ack' || message?.type === 'pair_status_ack') {
         if (message.type === 'auth_ack') connection.authenticated = true;
+        let phoneIdentityEnded = false;
         // relay 的 terminal_sid 只用于识别终端更换，不是 bootstrap 的 terminalClientSessionId。
         if (message.pair_status !== 'matched' || (message.terminal_sid !== undefined && connection.phoneTerminalSid !== undefined && message.terminal_sid !== connection.phoneTerminalSid)) {
           connection.terminalClientSessionId = undefined;
-          if (!connection.localClients.size) connection.desktopTerminalClientSessionId = undefined;
+          phoneIdentityEnded = true;
         }
         connection.phoneTerminalSid = message.pair_status === 'matched' ? message.terminal_sid ?? connection.phoneTerminalSid : undefined;
         connection.lastPairAck = message;
         connection.phonePaired = message.pair_status === 'matched';
         if (!connection.phonePaired) connection.broker.phoneDisconnected();
+        if (phoneIdentityEnded) connection.releaseOwner();
         connection.paired = connection.authenticated && (connection.phonePaired || connection.localClients.size > 0);
         if (!connection.paired) rejectPending(new Error('配对结束'));
         if (connection.authenticated && !connection.phonePaired && connection.localClients.size > 0) { connection.sendPairStatus('matched'); return; }
       }
       // 3.14.4 已鉴权状态下 WRONG_PARAM 非致命，INTERNAL 等待重新配对但不重做鉴权。
       if (message?.type === 'error' && !(connection.authenticated && message.code === 'WRONG_PARAM')) {
+        // V2 下已鉴权、没有手机配对也没有本地客户端时，不把 INTERNAL 转发给 Desktop：此时 Desktop 发往手机的 data 没有接收方（本地 RPC
+        // 的虚拟配对会让 Desktop 发这类 data），官方 fake-relay-v2 对这类 data 回 INTERNAL，转发它会让 Desktop 关闭连接重连（4.2.0 回环实测）。
+        // 这里只按状态处理，不认定该状态下的 INTERNAL 都无害；被忽略的 INTERNAL 不写日志。有本地客户端时沿用下方路径，V1 不在此列。
+        if (relayProtocolVersion === 2 && message.code === 'INTERNAL' && connection.authenticated && !connection.phonePaired && !connection.localClients.size) return;
         connection.authenticated = connection.authenticated && message.code === 'INTERNAL';
         connection.phonePaired = false;
         connection.terminalClientSessionId = undefined;
-        if (!connection.localClients.size) connection.desktopTerminalClientSessionId = undefined;
         connection.phoneTerminalSid = undefined;
         connection.broker.phoneDisconnected();
+        connection.releaseOwner();
         connection.paired = connection.authenticated && connection.localClients.size > 0;
         if (connection.authenticated) connection.lastPairAck = { ...connection.lastPairAck, pair_status: 'waiting' };
         // 已鉴权的 INTERNAL 仅影响手机配对；本地 Host 调用可能仍在执行，不截断其 ACK。

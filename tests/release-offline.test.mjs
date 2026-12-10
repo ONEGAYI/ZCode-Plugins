@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { runReleasePipeline } from '../release-github.mjs';
-import { buildOfflineReleaseAsset } from '../release-offline.mjs';
+import { buildOfflineReleaseAsset, defaultReleaseCacheDir } from '../release-offline.mjs';
 import { PLUGIN_PROFILES } from '../release-verify.mjs';
 import { packZipEntries, readZipEntry } from '../release-zip.mjs';
 
@@ -222,4 +222,120 @@ test('局部发行自动汇总四个正式版本；离线包与本轮 ZIP 一起
 
   const missingCandidate = await runReleasePipeline({ ...input, state: result.state, marketCandidate: undefined });
   assert.equal(missingCandidate.error?.code, 'offline_candidate_mismatch');
+});
+
+test('离线包素材优先取本地缓存：命中不联网，未命中或摘要不符才下载并写回', async t => {
+  const outDir = await mkdtemp(join(tmpdir(), 'zcode-release-offline-cache-test-'));
+  t.after(() => rm(outDir, { recursive: true, force: true }));
+  const [common] = names;
+  const remote = new Map();
+  const zips = [];
+  const plugins = names.map((name, index) => {
+    const version = index === 0 ? '2.0.0' : '1.0.0';
+    const bytes = pluginArchive(name, version);
+    const url = `${base}/${index === 0 ? tag : 'older-tag'}/${name}-${version}.zip`;
+    if (index === 0) zips.push({ name, bytes });
+    else remote.set(url, bytes);
+    return { name, version, ...(index === 0 ? {} : { dependencies: [common] }), icon: 'https://example.com/icon.png',
+      source: { source: 'url', type: 'zip', url, sha256: digest(bytes), stripRoot: false } };
+  });
+  const runtimeSources = [
+    { url: 'https://nodejs.org/test.zip', algorithm: 'sha256',
+      files: { 'node/node.exe': 'runtime/node/node.exe', 'node/LICENSE': 'runtime/node/LICENSE' } },
+    { url: 'https://sqlite.org/test.zip', algorithm: 'sha3-256',
+      files: { 'sqlite3.exe': 'runtime/sqlite/sqlite3.exe' } },
+  ];
+  for (const runtime of runtimeSources) {
+    const bytes = archive(Object.fromEntries(Object.keys(runtime.files).map(name => [name, `fixture: ${name}`])));
+    runtime.digest = digest(bytes, runtime.algorithm);
+    remote.set(runtime.url, bytes);
+  }
+  const published = plugins.slice(1).map(({ name, version, source }) =>
+    ({ kind: 'plugins', name, version, url: source.url, algorithm: 'sha256', digest: source.sha256 }));
+  const runtimes = runtimeSources.map(({ url, algorithm, digest }) => ({ kind: 'runtime', url, algorithm, digest }));
+  const cacheDir = join(outDir, 'release-cache');
+  const cachedPath = ({ kind, url, algorithm, digest }) => join(cacheDir, kind, algorithm, digest, basename(url));
+  let offline = false, damaged = null, cold;
+  const calls = [];
+  const reported = [];
+  const download = async url => {
+    calls.push(url);
+    if (damaged?.has(url)) return damaged.get(url);
+    if (offline) throw new Error('网络不可达');
+    assert.ok(remote.has(url), `unexpected download: ${url}`);
+    return remote.get(url);
+  };
+  const build = (options = {}) => buildOfflineReleaseAsset({
+    marketCandidate: { name: 'suian-zcode-plugins', plugins }, zips, runtimeSources, outDir, download,
+    cacheDir, onArchiveSource: info => reported.push(info), ...options,
+  });
+  const everyUrl = [...published, ...runtimes].map(item => item.url);
+
+  await t.test('缓存为空时下载，核对摘要后写回缓存；本轮构建的插件 ZIP 不写入', async () => {
+    cold = await build();
+    assert.deepEqual(calls, everyUrl);
+    for (const item of [...published, ...runtimes]) {
+      assert.equal(digest(await readFile(cachedPath(item)), item.algorithm), item.digest);
+    }
+    assert.deepEqual(reported, [...published, ...runtimes].map(item => ({ ...item, source: 'download', stored: true })));
+    const local = plugins[0].source;
+    await assert.rejects(readFile(cachedPath({ kind: 'plugins', url: local.url, algorithm: 'sha256', digest: local.sha256 })), { code: 'ENOENT' });
+  });
+  await t.test('全部命中时断网也能组包，离线包与联网取回时字节一致', async () => {
+    calls.length = 0;
+    reported.length = 0;
+    offline = true;
+    try {
+      const asset = await build();
+      assert.deepEqual(calls, []);
+      assert.equal(asset.sha256, cold.sha256);
+      assert.deepEqual(reported, [...published, ...runtimes].map(item => ({ ...item, source: 'cache' })));
+    } finally {
+      offline = false;
+    }
+  });
+  await t.test('缓存文件与钉定摘要不符时不采用，重新下载并替换', async () => {
+    calls.length = 0;
+    reported.length = 0;
+    await writeFile(cachedPath(published[0]), 'damaged cache');
+    await writeFile(cachedPath(runtimes[1]), 'damaged cache');
+    await build();
+    assert.deepEqual(calls, [published[0].url, runtimes[1].url]);
+    for (const item of [published[0], runtimes[1]]) {
+      assert.equal(digest(await readFile(cachedPath(item)), item.algorithm), item.digest);
+    }
+    assert.deepEqual(reported.map(info => info.source), ['download', 'cache', 'cache', 'cache', 'download']);
+  });
+  await t.test('下载内容摘要不符时照旧中止，不写缓存', async () => {
+    const cases = [[runtimes[1], /运行时 ZIP 摘要不匹配.*sqlite/], [published[0], /插件 ZIP 摘要不匹配.*suian-zcode-title/]];
+    for (const [broken, message] of cases) {
+      await rm(cachedPath(broken), { force: true });
+      damaged = new Map([[broken.url, Buffer.from('damaged')]]);
+      try {
+        await assert.rejects(build(), message);
+        await assert.rejects(readFile(cachedPath(broken)), { code: 'ENOENT' });
+      } finally {
+        damaged = null;
+      }
+    }
+  });
+  await t.test('缓存写不进去不影响组包', async () => {
+    const blocked = join(outDir, 'not-a-directory');
+    await writeFile(blocked, '占位');
+    reported.length = 0;
+    const asset = await build({ cacheDir: join(blocked, 'release-cache') });
+    assert.equal(digest(await readFile(asset.zipPath)), asset.sha256);
+    assert.ok(reported.length === everyUrl.length && reported.every(info => info.source === 'download' && info.stored === false));
+  });
+  await t.test('未提供缓存目录时不建缓存，照旧每次下载', async () => {
+    calls.length = 0;
+    await build({ cacheDir: undefined, onArchiveSource: undefined });
+    assert.deepEqual(calls, everyUrl);
+  });
+});
+
+test('缓存默认在用户目录下，可用 ZCODE_PLUGINS_RELEASE_CACHE 改位置', () => {
+  const home = join(tmpdir(), 'release-cache-home-fixture');
+  assert.equal(defaultReleaseCacheDir({ env: {}, home }), join(home, '.cache', 'zcode-plugins', 'release'));
+  assert.equal(defaultReleaseCacheDir({ env: { ZCODE_PLUGINS_RELEASE_CACHE: join('D:', 'release-cache') }, home }), join('D:', 'release-cache'));
 });

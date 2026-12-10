@@ -1,0 +1,611 @@
+{
+  "ticket": "命名附着被 terminal-owner-ended 打断的残余（议题 #255，分支 fix/issue-255-terminal-owner-ended）",
+  "scope": "定位 #162 修复之后仍出现的 attach 阶段 bridge-degraded / terminal-owner-ended：网关持有的桥与它记录的 Desktop 侧终端归属不同步；契约复现与修复",
+  "verifiedAt": "2026-12-10",
+  "candidate": {
+    "baseline": "origin/dev@d95f3f1d（已含 PR #256）",
+    "branch": "fix/issue-255-terminal-owner-ended（独立 worktree，未推送）",
+    "runtimeCompared": "两次失败时实际运行的 common 0.11.1 与 0.12.0 的 gateway.mjs、rpc-broker.mjs、gateway-client.mjs 与本分支基点逐字相同；本分支相对基点只多 PR #256 的一行，且只在无手机未配对时生效",
+    "desktopCompared": "已安装的 ZCode 4.2.0.11320 程序包摘要与仓库登记的 4.2.0 原版一致；主进程里结束终端归属、3 秒失配宽限、传输状态切换、消息路由与失效通知锁存的逻辑，与只读源码快照 v4.0.0 逐句一致"
+  },
+  "fieldEvidence": {
+    "source": "title 的 runner.log.jsonl（只读统计，诊断字段均在公共白名单内）",
+    "failuresWithDiagnosis": 44,
+    "byDesktopVersion": {
+      "3.16.3": 2,
+      "3.17.1": 3,
+      "3.17.2": 37,
+      "4.1.2": 1,
+      "4.2.0": 1
+    },
+    "byCommonVersion": {
+      "0.7.3": 3,
+      "0.8.1": 1,
+      "0.9.0": 8,
+      "0.9.2": 20,
+      "0.10.1": 10,
+      "0.11.1": 1,
+      "0.12.0": 1
+    },
+    "byClientPhase": {
+      "rpc": 6,
+      "attach": 38
+    },
+    "byPhase": {
+      "desktop_payload": 44
+    },
+    "byLocalClients": {
+      "1": 44
+    },
+    "byRpcInFlight": {
+      "1": 43,
+      "8": 1
+    },
+    "byBridgeReadyAndInitialized": {
+      "true/true": 44
+    },
+    "attachElapsedMs": {
+      "count": 38,
+      "min": 20,
+      "median": 28,
+      "max": 95
+    },
+    "rpcElapsedMs": [
+      2651,
+      946,
+      2858,
+      968,
+      21399,
+      43696
+    ],
+    "byMonthAndClientPhase": {
+      "attach": {
+        "2026-11": 36,
+        "2026-12": 2
+      },
+      "rpc": {
+        "2026-10": 5,
+        "2026-11": 1
+      }
+    },
+    "byCommonVersionAndClientPhase": {
+      "attach": {
+        "0.9.0": 6,
+        "0.9.2": 20,
+        "0.10.1": 10,
+        "0.11.1": 1,
+        "0.12.0": 1
+      },
+      "rpc": {
+        "0.7.3": 3,
+        "0.8.1": 1,
+        "0.9.0": 2
+      }
+    },
+    "byDesktopVersionAndClientPhase": {
+      "attach": {
+        "3.17.2": 36,
+        "4.1.2": 1,
+        "4.2.0": 1
+      },
+      "rpc": {
+        "3.16.3": 2,
+        "3.17.1": 3,
+        "3.17.2": 1
+      }
+    },
+    "firstFailureDay": {
+      "attach": "2026-11-03",
+      "rpc": "2026-10-24"
+    },
+    "distinctDays": {
+      "attach": 7,
+      "rpc": 5
+    },
+    "reading": [
+      "attach 阶段的 38 次分布在 7 天，首次在 11-03；按 common 版本从 0.9.0 起。归属继承逻辑（提交 01ab7f3）是 0.9.0 升版提交的祖先，也从这个版本起发布",
+      "rpc 阶段的 6 次里 5 次在 10 月，早于 attach 阶段的首次失败；另 1 次与 attach 首次失败同在 11-03",
+      "时间上的先后与版本上的重合不足以单独区分归因。定位依据是 4.x 两次失败的 Desktop 主进程日志与契约复现，见 desktopEvidence 与 callSiteExclusion"
+    ]
+  },
+  "gatewayEvidence": {
+    "source": "网关按启动批次留存的错误日志（只读；只保留白名单字段，去掉诊断 id 与构建指纹）",
+    "batchStartedAt": "2026-12-09T23:52:56Z",
+    "windowSecondsEachSide": 600,
+    "recordsInWindow": 9,
+    "records": [
+      {
+        "secondsFromFailure": "-516.171",
+        "phase": "socket",
+        "source": "upstream",
+        "reasonCode": "gateway_error",
+        "localClients": 0,
+        "rpcInFlight": 0
+      },
+      {
+        "secondsFromFailure": "-516.170",
+        "phase": "socket",
+        "source": "upstream",
+        "reasonCode": "gateway_error",
+        "localClients": 0,
+        "rpcInFlight": 0
+      },
+      {
+        "secondsFromFailure": "-516.170",
+        "phase": "socket",
+        "source": "desktop",
+        "reasonCode": "gateway_connection_closed",
+        "localClients": 0,
+        "rpcInFlight": 0,
+        "closeCode": 1005
+      },
+      {
+        "secondsFromFailure": "0.000",
+        "phase": "desktop_payload",
+        "source": "desktop",
+        "reasonCode": "gateway_rpc_protocol_error",
+        "causeCode": "bridge_degraded",
+        "payloadType": "bridge-degraded",
+        "bridgeReason": "terminal-owner-ended",
+        "localClients": 1,
+        "rpcInFlight": 1,
+        "bridgeInitialized": true
+      },
+      {
+        "secondsFromFailure": "0.002",
+        "phase": "bridge_initialize",
+        "reasonCode": "gateway_error",
+        "localClients": 0,
+        "rpcInFlight": 0,
+        "bridgeReady": true,
+        "bridgeInitialized": false
+      },
+      {
+        "secondsFromFailure": "112.191",
+        "phase": "socket",
+        "source": "upstream",
+        "reasonCode": "gateway_error",
+        "localClients": 0,
+        "rpcInFlight": 0
+      },
+      {
+        "secondsFromFailure": "112.193",
+        "phase": "socket",
+        "source": "desktop",
+        "reasonCode": "gateway_connection_closed",
+        "localClients": 0,
+        "rpcInFlight": 0,
+        "closeCode": 1005
+      },
+      {
+        "secondsFromFailure": "260.384",
+        "phase": "socket",
+        "source": "upstream",
+        "reasonCode": "gateway_error",
+        "localClients": 0,
+        "rpcInFlight": 0
+      },
+      {
+        "secondsFromFailure": "260.386",
+        "phase": "socket",
+        "source": "desktop",
+        "reasonCode": "gateway_connection_closed",
+        "localClients": 0,
+        "rpcInFlight": 0,
+        "closeCode": 1005
+      }
+    ],
+    "nearestConnectionClosed": {
+      "beforeSeconds": "-516.170",
+      "afterSeconds": "112.193"
+    },
+    "reading": [
+      "失败记录没有 bridgeReady：title 侧的 bridgeReady=true 来自同一错误对象在释放物理桥时补上的字段",
+      "距失败最近的两条 gateway_connection_closed 分别在失败前 8 分 36 秒与失败后 1 分 52 秒，其间 Desktop 连接没有断开",
+      "同批次的上游错误与 1005 关闭成组出现，属于 PR #256 处理的闪断，与本议题无关；失败时刻附近没有这类记录"
+    ]
+  },
+  "desktopEvidence": {
+    "source": "Desktop 主进程按天留存的日志（只读，程序解析；只保留时间与事件类型，去掉进程号、窗口号、设备与桥标识、工作区路径；桥按窗口内出现顺序记为 B1、B2……；本地时间为 UTC+8）",
+    "days": [
+      {
+        "date": "2026-12-10",
+        "file": "当日日志",
+        "windowLocalTime": "08:03:30–08:05:30",
+        "failureLocalTime": "08:04:50.645",
+        "titleRun": {
+          "durationMs": 1118,
+          "clientPhase": "attach",
+          "elapsedMs": 20
+        },
+        "distancesMs": {
+          "stopToFailure": 264,
+          "lastTransportStateChangeToFailure": 14487,
+          "lastBridgeActiveToFailure": 14262,
+          "failureToNextBridge": 1
+        },
+        "otherRemoteRows": 0,
+        "runtimeClosedRows": 0,
+        "stoppedWindowRows": 0,
+        "rows": [
+          {
+            "at": "08:04:07.097",
+            "event": "V2 device state → paired"
+          },
+          {
+            "at": "08:04:07.099",
+            "event": "attaching workspace bridge B1"
+          },
+          {
+            "at": "08:04:07.100",
+            "event": "workspace bridge active B1"
+          },
+          {
+            "at": "08:04:08.221",
+            "event": "V2 device state → waiting_terminal"
+          },
+          {
+            "at": "08:04:31.774",
+            "event": "V2 device state → paired"
+          },
+          {
+            "at": "08:04:31.839",
+            "event": "mobile diagnostic：手机页面 state-transition → paired、页面可见"
+          },
+          {
+            "at": "08:04:35.044",
+            "event": "V2 device state → waiting_terminal"
+          },
+          {
+            "at": "08:04:36.158",
+            "event": "V2 device state → paired"
+          },
+          {
+            "at": "08:04:36.236",
+            "event": "mobile diagnostic：手机页面 state-transition → paired、页面可见"
+          },
+          {
+            "at": "08:04:36.382",
+            "event": "attaching workspace bridge B2"
+          },
+          {
+            "at": "08:04:36.383",
+            "event": "workspace bridge active B2"
+          },
+          {
+            "at": "08:04:42.001",
+            "event": "mobile diagnostic：手机页面 pair-status matched、页面可见"
+          },
+          {
+            "at": "08:04:50.381",
+            "event": "Stop 事件（title 日志）"
+          },
+          {
+            "at": "08:04:50.645",
+            "event": "命名失败（网关诊断时间，UTC 00:04:50.645）"
+          },
+          {
+            "at": "08:04:50.646",
+            "event": "attaching workspace bridge B3"
+          },
+          {
+            "at": "08:04:50.647",
+            "event": "workspace bridge active B3"
+          },
+          {
+            "at": "08:05:13.937",
+            "event": "attaching workspace bridge B4"
+          },
+          {
+            "at": "08:05:13.938",
+            "event": "workspace bridge active B4"
+          }
+        ]
+      },
+      {
+        "date": "2026-12-02",
+        "file": "当日日志",
+        "windowLocalTime": "18:44:30–18:50:00",
+        "failureLocalTime": "18:49:45.170",
+        "titleRun": {
+          "durationMs": 1088,
+          "clientPhase": "attach",
+          "elapsedMs": 24
+        },
+        "distancesMs": {
+          "stopToFailure": 203,
+          "lastTransportStateChangeToFailure": 294453,
+          "lastBridgeActiveToFailure": 294185,
+          "failureToNextBridge": 7
+        },
+        "otherRemoteRows": 0,
+        "runtimeClosedRows": 0,
+        "stoppedWindowRows": 0,
+        "rows": [
+          {
+            "at": "18:44:49.454",
+            "event": "V2 device state → waiting_terminal"
+          },
+          {
+            "at": "18:44:49.468",
+            "event": "V2 device state → connecting"
+          },
+          {
+            "at": "18:44:50.544",
+            "event": "V2 device token acquired"
+          },
+          {
+            "at": "18:44:50.548",
+            "event": "V2 device state → authenticating"
+          },
+          {
+            "at": "18:44:50.717",
+            "event": "V2 device state → paired"
+          },
+          {
+            "at": "18:44:50.813",
+            "event": "mobile diagnostic：手机页面 state-transition → paired、页面可见"
+          },
+          {
+            "at": "18:44:50.984",
+            "event": "attaching workspace bridge B1"
+          },
+          {
+            "at": "18:44:50.985",
+            "event": "workspace bridge active B1"
+          },
+          {
+            "at": "18:44:56.205",
+            "event": "mobile diagnostic：手机页面 pair-status matched、页面可见"
+          },
+          {
+            "at": "18:49:44.967",
+            "event": "Stop 事件（title 日志）"
+          },
+          {
+            "at": "18:49:45.170",
+            "event": "命名失败（网关诊断时间，UTC 10:49:45.170）"
+          },
+          {
+            "at": "18:49:45.177",
+            "event": "attaching workspace bridge B2"
+          },
+          {
+            "at": "18:49:45.177",
+            "event": "workspace bridge active B2"
+          }
+        ]
+      }
+    ],
+    "reading": [
+      "两次 4.x 失败的形态相同：失败前手机页面在线并持有一座桥（最后一次建桥紧随手机页面重新上线，到命名失败相隔 14 秒与 4 分 54 秒）；自最后一次传输状态切换到失败也相隔 14 秒与 4 分 54 秒，其间没有任何传输状态切换",
+      "Stop 事件后 0.2–0.3 秒命名接入即失败；失败后 1–7ms Desktop 另建一座桥",
+      "Desktop 每次传输状态切换都写日志。自最后一次状态切换到失败，没有 waiting_terminal、connecting、authenticating；两个窗口内也没有 runtime closed 与 stopped window 的记录"
+    ]
+  },
+  "callSiteExclusion": {
+    "desktopCallSites": "4.2.0 主进程里结束终端归属的调用点共四处：失配宽限定时器到期、bootstrap-request 带了与当前归属不同或缺省的身份、运行时失败收尾、停止窗口运行时。这个函数自身不写日志",
+    "excluded": [
+      "失配宽限定时器（3 秒）：在传输状态离开 paired 时启动、回到 paired 时清除，到期才结束归属。失败前最后一次状态切换都是回到 paired，此后再没有切换，所以没有定时器在跑；12-10 的网关错误日志在失败前后 10 分钟里也只有这一条桥失效记录",
+      "运行时失败收尾与停止窗口运行时：分别写 runtime closed 与 stopped window，并断开到网关的连接；两个窗口内都没有"
+    ],
+    "remaining": "只剩 bootstrap-request 带了与 Desktop 当前归属不同或缺省的身份。Desktop 只在收到 bootstrap-request 时更换归属，更换时会结束当前桥并立即发出 bridge-degraded",
+    "inference": "命名的 bootstrap 让 Desktop 结束了手机正在使用的桥，说明它带的身份与 Desktop 当时的归属不同。若手机的建桥请求带了页面身份，网关会记录并沿用，命名就会带同一个身份。所以当时网关没有可沿用的归属，手机的桥是在无归属状态下建立的"
+  },
+  "reproduction": {
+    "how": "契约测试的模拟 Desktop 按 3.17.1 起的行为响应：bootstrap-request 带了与当前归属不同或缺省的身份时，结束当前桥并发 bridge-degraded / terminal-owner-ended",
+    "signature": {
+      "phase": "desktop_payload",
+      "source": "desktop",
+      "payloadType": "bridge-degraded",
+      "bridgeReason": "terminal-owner-ended",
+      "causeCode": "bridge_degraded",
+      "reasonCode": "gateway_rpc_protocol_error",
+      "clientPhase": "attach",
+      "localClients": 1,
+      "rpcInFlight": 1,
+      "bridgeReady": true,
+      "bridgeInitialized": true
+    },
+    "matches": {
+      "sameInAll44": "阶段 desktop_payload、载荷类型 bridge-degraded、原因 terminal-owner-ended、localClients=1、bridgeReady 与 bridgeInitialized 为 true：契约诊断的这些字段与线上 44 次相同。载荷类型与原因同时是筛选同码记录的条件",
+      "sameIn43": "rpcInFlight=1：与线上 44 次里的 43 次相同，另 1 次是 8",
+      "sameIn38": "clientPhase=attach：与线上 44 次里的 38 次相同，另 6 次是 rpc 阶段",
+      "notDone": "没有做逐条对应：证据只有按字段各自的统计，没有阶段与并发数的交叉分布，不能说契约诊断与某 43 次逐条一致",
+      "elapsed": "契约用例的 attach 耗时约 16–22ms，与线上 38 次的 20–95ms 只在 20–22ms 重合。耗时不是诊断字段，不作匹配依据",
+      "sameCodeIsNotSameCause": "同码不等于同根因：根因定位只依据 desktopEvidence 里 Desktop 4.1.2 与 4.2.0 两次失败的日志，这两条日志只支持这两次的触发路径，不支持其余 42 次"
+    },
+    "secondEntry": "“本地客户端在内部会话查询未结束时离开”同样能复现，诊断只差 rpcInFlight=2（多出的是已离开客户端未应答的内部查询）。线上 44 次里 43 次为 1、1 次为 8，没有 2，这一入口在线上的占比没有证据"
+  },
+  "rootCause": {
+    "what": "网关对 Desktop 侧终端归属的记录，与它实际持有的物理桥不同步。只要网关持有一座已初始化的桥、却记着别的归属（或没有记录），下一个带新归属的握手就会让 Desktop 结束这座桥",
+    "entries": [
+      "手机不带页面身份建桥：网关没有归属可继承，此前只在有本地客户端时才生成归属，于是发出不带身份的握手与建桥，留下无主桥；#176 覆盖的是本地先接入、手机后重连，没有覆盖手机先建桥、本地后接入",
+      "本地客户端在内部会话查询未结束时离开：#162 的修复让桥保留到查询结束，但归属在最后一个本地连接离开时就被释放；保留桥的条件（还有使用者或在飞的内部查询）比释放归属的条件（没有本地连接）严",
+      "手机更换终端但保持配对：此前按终端更换清空归属，手机的桥却还在"
+    ]
+  },
+  "fix": {
+    "claim": "网关自己发起的握手与建桥没有归属可继承时认领一个，不再留下无主桥。手机自己的 bootstrap 保持原样：不带身份时不由网关代为认领，无本地使用者时仍由真实手机 bootstrap 恢复页面归属换代",
+    "freeze": "Desktop 侧归属与物理桥同生命周期：网关仍持有桥时归属冻结；手机失配、出错或更换终端，或本地连接离开且手机未配对时，桥已释放且没有本地客户端才释放归属，由下一次握手建立新归属。上游的配对通知与错误都改为先释放手机桥、再判断归属",
+    "interface": "rpc-broker 向网关报告是否仍持有桥（hasBridge）",
+    "unchanged": [
+      "不重放模型或改名调用，已提交操作结果可能未知的语义不变",
+      "V1 路径不变",
+      "手机页面换代时释放旧页面终端资源的行为不变",
+      "PR #256 对无手机未配对时 INTERNAL 的处理不变"
+    ],
+    "retainedBehaviourNote": "本地连接离开时，桥接模块的关闭监听器先执行：桥随即释放的，归属同时清除；桥因在飞的内部查询而保留的（#162），归属一并保留。内部查询结束、桥释放后，归属在下一次上游配对通知或错误到达时清除（无手机时约 5 秒一次），下一个本地连接离开时也会清。这段保留是有意的：期间沿用旧归属不会结束任何桥，Desktop 侧归属未结束时不开新归属，已结束时用同一个重新认领"
+  },
+  "tdd": {
+    "red": {
+      "log": ".scratch/logs/tdd-red-1.log（不入库）",
+      "exit": "EXIT=1",
+      "tests": 82,
+      "pass": 81,
+      "fail": 1,
+      "failed": [
+        "✖ V2 手机不带归属建桥后，本地客户端接入不结束手机正在使用的桥"
+      ]
+    },
+    "redNote": "新增用例在基点源码上失败，断言“本地接入不应被桥失效通知打断”，诊断见 reproduction.signature；其余 81 项通过",
+    "greenAfterFirstFix": {
+      "log": ".scratch/logs/tdd-green-1.log（不入库）",
+      "exit": "EXIT=0",
+      "tests": 82,
+      "pass": 82,
+      "fail": 0,
+      "failed": []
+    },
+    "secondEntryFound": {
+      "log": ".scratch/logs/tdd-green-2-matrix.log（不入库）",
+      "exit": "EXIT=1",
+      "tests": 90,
+      "pass": 88,
+      "fail": 2,
+      "failed": [
+        "✖ 两个本地客户端并发附着：一个在内部会话查询中途退出，另一个继续使用同一座桥",
+        "✖ V2 命名附着矩阵：任务导航、本地并发与中继 INTERNAL 不以终端归属结束打断在线桥"
+      ]
+    },
+    "secondEntryNote": "只改了“没有归属可继承时认领”之后跑矩阵：“一个在内部会话查询中途退出”仍然失败，rpcInFlight=2，说明还有第二个入口；由此补上“归属随桥冻结”",
+    "green": {
+      "log": ".scratch/logs/tdd-green-3.log（不入库）",
+      "exit": "EXIT=0",
+      "tests": 90,
+      "pass": 90,
+      "fail": 0,
+      "failed": []
+    },
+    "greenFinal": {
+      "log": ".scratch/logs/tdd-green-5.log（不入库）",
+      "exit": "EXIT=0",
+      "tests": 93,
+      "pass": 93,
+      "fail": 0,
+      "failed": []
+    },
+    "greenFinalNote": "greenFinal 是补上保护性用例后的最终结果；gateway-rpc 从基点的 81 项变为 93 项，新增 12 项（下表 11 项与矩阵的父用例）"
+  },
+  "matrix": {
+    "baseline": {
+      "log": ".scratch/logs/matrix-on-baseline-3.log（不入库）",
+      "exit": "EXIT=1",
+      "tests": 93,
+      "pass": 86,
+      "fail": 7,
+      "failed": [
+        "✖ V2 手机不带归属建桥后，本地客户端接入不结束手机正在使用的桥",
+        "✖ 任务导航附着：手机未带归属建桥",
+        "✖ 两个本地客户端并发附着：手机在线且未带归属建桥",
+        "✖ 两个本地客户端并发附着：一个在内部会话查询中途退出，另一个继续使用同一座桥",
+        "✖ 手机更换终端但保持配对且仍持有桥：本地接入不结束手机的桥",
+        "✖ 一个在内部会话查询中途退出：随后的 relay 心跳应答不让下一个本地客户端结束仍在使用的桥",
+        "✖ V2 命名附着矩阵：任务导航、本地并发与中继 INTERNAL 不以终端归属结束打断在线桥"
+      ]
+    },
+    "fixed": {
+      "log": ".scratch/logs/tdd-green-5.log（不入库）",
+      "exit": "EXIT=0",
+      "tests": 93,
+      "pass": 93,
+      "fail": 0,
+      "failed": []
+    },
+    "note": "基点源码 = 把 gateway.mjs 与 rpc-broker.mjs 临时换回基点后运行，测试文件不动；运行后恢复修复并核对换行符与关键行。表中的“失败/通过”是该用例自身的标记，父用例在基点上因子用例失败而失败",
+    "cases": [
+      {
+        "name": "V2 手机不带归属建桥后，本地客户端接入不结束手机正在使用的桥",
+        "baseline": "失败",
+        "fixed": "通过"
+      },
+      {
+        "name": "任务导航附着：无手机",
+        "baseline": "通过",
+        "fixed": "通过"
+      },
+      {
+        "name": "任务导航附着：手机已带归属建桥",
+        "baseline": "通过",
+        "fixed": "通过"
+      },
+      {
+        "name": "任务导航附着：手机未带归属建桥",
+        "baseline": "失败",
+        "fixed": "通过"
+      },
+      {
+        "name": "两个本地客户端并发附着：无手机",
+        "baseline": "通过",
+        "fixed": "通过"
+      },
+      {
+        "name": "两个本地客户端并发附着：手机在线且未带归属建桥",
+        "baseline": "失败",
+        "fixed": "通过"
+      },
+      {
+        "name": "两个本地客户端并发附着：一个在内部会话查询中途退出，另一个继续使用同一座桥",
+        "baseline": "失败",
+        "fixed": "通过"
+      },
+      {
+        "name": "手机更换终端但保持配对且仍持有桥：本地接入不结束手机的桥",
+        "baseline": "失败",
+        "fixed": "通过"
+      },
+      {
+        "name": "一个在内部会话查询中途退出：随后的 relay 心跳应答不让下一个本地客户端结束仍在使用的桥",
+        "baseline": "失败",
+        "fixed": "通过"
+      },
+      {
+        "name": "中继对无对端 data 回 INTERNAL：本地客户端在线时不回到 Desktop，随后的附着成功",
+        "baseline": "通过",
+        "fixed": "通过"
+      },
+      {
+        "name": "不带身份的手机 bootstrap 仍不带身份转给 Desktop，不由网关代为认领",
+        "baseline": "通过",
+        "fixed": "通过"
+      }
+    ],
+    "reading": "任务导航、纯本地并发、中继 INTERNAL 三项单独都不触发，只有在叠加“手机未带归属建桥”或“中途退出”时才失败"
+  },
+  "regression": {
+    "suite": "node --test 受网关改动影响的文件：cli、gateway-build、gateway-deploy、gateway-local、gateway、setup、terminal-gateway、release-build（gateway-rpc 另行运行，见 tdd.greenFinal）",
+    "log": ".scratch/logs/affected-1.log（不入库）",
+    "exit": "EXIT=0",
+    "tests": 92,
+    "pass": 92,
+    "fail": 0,
+    "failed": [],
+    "afterDocChanges": {
+      "what": "debug 技能更新后（发布目录会带上 skills），单独运行 tests/release-build.test.mjs。AGENTS.md、CHANGELOG 与本文件不进发布目录，此后的措辞修订没有重跑",
+      "log": ".scratch/logs/release-build-after-docs-2.log（不入库）",
+      "exit": "EXIT=0",
+      "tests": 8,
+      "pass": 8,
+      "fail": 0,
+      "failed": []
+    },
+    "fullSuite": "common 完整测试约 6 分钟，本次没有重跑：改动只在 relay V2 的归属处理与桥接模块新增的一个只读接口，受影响的测试文件已单独运行"
+  },
+  "retryAssessment": {
+    "question": "议题待查第 5 项：命名侧是否需要对 bridge_degraded 做有界重试",
+    "recommendation": "不建议在命名侧自动重试。本次没有实现，留给产品决定",
+    "reasons": [
+      "bridge_degraded 表示 Desktop 确实结束了一座桥。附着阶段（未调用模型、未提交改名）重试是安全的；rpc 阶段（线上 44 次里有 6 次）请求可能已被 Host 执行，重试可能重复提交",
+      "两种阶段在命名侧可以区分：clientPhase=attach 时还没有发出业务写调用，只在这一阶段重试一次不会扩大“结果可能未知”的范围",
+      "修复之后，归属不同步这条路径不再出现；剩下的桥失效来自 Desktop 主动结束（失配宽限到期、手机页面换代），重试一次大概率仍会撞上同一条通知",
+      "若要重试，应限定为 attach 阶段、至多一次、只对 causeCode=bridge_degraded，并沿用同一次 Stop 的输入；代价是命名日志里多一条记录，排障时要能看出是重试"
+    ]
+  },
+  "notCovered": [
+    "手机页面当时是否真的不带页面身份，没有直接采集：手机页面独立部署，版本未知。结论由 Desktop 日志的排除法反推，并以契约测试复现；契约夹具里手机的建桥请求不带身份是测试设定的输入",
+    "Desktop 3.17.2 时期的 37 次失败没有 Desktop 日志（只保留了 11-26 之后），触发路径未核实，不能据此说与 4.x 的两次相同",
+    "没有用隔离宿主（真实 Desktop 4.2.0 副本）与回环中继夹具做端测：搭建要改写当前用户的协议与右键菜单注册表值，写回名单需要人工确认；也没有真实手机与真实官方 relay",
+    "“幽灵连接 + 失配宽限到期”没有处理：已离开客户端的内部查询把桥保留到 3–5 秒之间时，Desktop 的 3 秒宽限会结束这座桥，此时归属一致，失败来自真实的桥失效（rpcInFlight=2）。它需要内部查询超过 3 秒，线上没有 rpcInFlight=2 的记录",
+    "截至验证时，修复只在独立工作树，日常网关仍是未修复的 0.12.0 部署构建；按发布与 setup 激活流程上线后才生效"
+  ]
+}
