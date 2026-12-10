@@ -255,6 +255,9 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
         if (connection.authenticated && !connection.phonePaired && connection.localClients.size > 0) { connection.sendPairStatus('matched'); return; }
       }
       // 3.14.4 已鉴权状态下 WRONG_PARAM 非致命，INTERNAL 等待重新配对但不重做鉴权。
+      // 已鉴权、没有手机配对也没有本地客户端时，INTERNAL 只是 relay 对此前无接收方 data 的应答（本地 RPC 的虚拟配对会让 Desktop
+      // 发这类 data），不是链路故障；转发给 Desktop 会让它关闭连接重连。有本地客户端时沿用下方路径。
+      if (message?.type === 'error' && message.code === 'INTERNAL' && connection.authenticated && !connection.phonePaired && !connection.localClients.size) return;
       if (message?.type === 'error' && !(connection.authenticated && message.code === 'WRONG_PARAM')) {
         connection.authenticated = connection.authenticated && message.code === 'INTERNAL';
         connection.phonePaired = false;
