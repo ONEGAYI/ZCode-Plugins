@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scanSourceInputs } from '../release-orchestrate.mjs';
+import { defaultReleaseCacheDir } from '../release-offline.mjs';
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -63,7 +64,8 @@ test('正式发布 CLI 自动组包并记录续作，草稿使用候选提交、
   const finalize = ['--out', outDir, '--finalize'];
   const stateFile = join(outDir, `publish-${tag}.json`);
   const offlineName = 'zcode-plugins-offline-windows-x64.zip';
-  let release, prepared = 0, draftCheckpoint, anonymousUnavailable = false;
+  let release, prepared = 0, draftCheckpoint, anonymousUnavailable = false, cacheDir;
+  const archiveReport = { kind: 'runtime', url: 'https://nodejs.org/fixture.zip', algorithm: 'sha256', digest: 'a'.repeat(64), source: 'cache' };
   let tagTarget = commit, moveTagDuringDownload = false;
   let masterMarketplace = marketplace, moveTagDuringMasterCheck = false, failLatest = false;
   let latest = { id: 99, tag_name: 'previous' };
@@ -127,6 +129,8 @@ test('正式发布 CLI 自动组包并记录续作，草稿使用候选提交、
     repoRoot, token: 'fixture-token', fetchImpl,
     prepareOffline: async input => {
       prepared++;
+      cacheDir = input.cacheDir;
+      input.onArchiveSource(archiveReport);
       assert.equal(input.agentsText, guide);
       assert.equal(input.outDir, join(outDir, 'zips'));
       assert.equal(input.marketCandidate.plugins.length, 4);
@@ -147,6 +151,8 @@ test('正式发布 CLI 自动组包并记录续作，草稿使用候选提交、
   const draft = await main(args, options);
   assert.equal(draft.state.publishPending, true);
   assert.equal(prepared, 1);
+  assert.equal(cacheDir, defaultReleaseCacheDir(), '入口始终向组包提供缓存目录');
+  assert.deepEqual(draft.report.archiveSources, [archiveReport], '每个包取自缓存还是联网记入报告');
   assert.deepEqual([...stored.keys()], [fileName, offlineName]);
   await t.test('尚未完成公开下载验证的草稿不能转正', async () => {
     await assert.rejects(main([...finalize, '--host-verified'], options), /未完成.*下载核验/);
