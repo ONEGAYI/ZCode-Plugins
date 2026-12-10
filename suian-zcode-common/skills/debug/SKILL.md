@@ -52,7 +52,8 @@ Desktop 未连接时，先检查远控面板的状态与错误，再结合日志
 - `causeCode` 为受控底层原因；帧故障附实际 `seq`／`messageSeq` 与预期序号等数值。`bridge_degraded` 配合 `bridgeReason` 表示桥生命周期失效，不能直接认定帧正文损坏。外层既有 `reasonCode` 和结果未知语义保留，不自动重试写操作。
 - `gatewayVersion`／`gatewayBuildId` 是实际运行网关身份；`desktopVersion` 来自成功的 bootstrap，可能只到应用报告的三段版本，不能当成完整安装包版本。未知原因仅保留白名单支持的异常类型，不收集原始异常文本、堆栈、正文或完整帧。Host 协议允许的字符串或 `null` 拒绝值保留原值，不强制包装或附加诊断对象。
 - 命名日志不可写时，stderr 另报 `runner_log_failed` 与文件系统错误码；原命令结果不因诊断写入失败而重发。
-- 网关错误日志里，本地 RPC 客户端离开后随即出现上游 `gateway_error`，紧跟 Desktop 的 `gateway_connection_closed`（`closeCode` 1005），1–2 秒后自行恢复：这是无手机配对时 relay 对没有接收方的 data 回的 `INTERNAL` 被 Desktop 当成了断线，网关已不再转发这类 `INTERNAL`。仍出现时先核对 `gatewayBuildId` 是否为含该修复的构建，再看是否处于手机失配通知期间。
+
+本地 RPC 客户端离开后随即出现上游 `gateway_error`，紧跟 Desktop 的 `gateway_connection_closed`（`closeCode` 1005），1–2 秒后自行恢复，是无手机配对时 relay 对没有接收方的 data 回的 `INTERNAL` 被 Desktop 当成了断线；V2 网关已不再转发这类 `INTERNAL`。仍出现时先核对 `gatewayBuildId` 是否为含该修复的构建，再看是否发生在手机配对期间（配对期间的 `INTERNAL` 照旧送达 Desktop）。
 
 采样时保留失败前后同一时间窗口的上述记录及网关健康状态，使用诊断 ID 对齐；不要只摘外层错误码。新字段需要公共客户端与活动网关均加载新代码，命名／MCP 的落盘与输出也需对应消费者代码；本地源码修改不代表日常安装已更新。按正常发布与 setup 安全激活流程部署，禁止手工修改缓存或部署文件以绕过完整性清单。
 

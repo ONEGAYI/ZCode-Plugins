@@ -44,16 +44,24 @@ async function fixture(t, pairStatus = 'matched', options = {}) {
     ...(options.gateway?.relayProtocolVersion === 2 ? { device_sid: 'd_fixture-v2', server_ts: Math.floor(Date.now() / 1000) } : {}) })); }
   else desktop.send(JSON.stringify({ type: 'auth_init', role: 'device', device_sid: 'd_fixture-existing' }));
   await ack;
-  const requests = [], bridgeOpens = [], desktopMessages = [], phoneMessages = [];
+  const requests = [], bridgeOpens = [], desktopMessages = [], phoneMessages = [], relayErrors = [];
   const terminals = new Set(), disposedTerminals = [];
-  let relayPeerOnline = pairStatus === 'matched', taskViewRequests = 0, relayErrors = 0;
+  let relayPeerOnline = pairStatus === 'matched';
   // 官方 relay 的配对通知：手机上线或离线时由测试驱动。
   const relayPairStatus = status => { relayPeerOnline = status === 'matched'; phone.send(JSON.stringify({ type: 'pair_status_ack', pair_status: status, terminal_sid: status === 'matched' ? 'phone-fixture' : '', server_ts: Math.floor(Date.now() / 1000) })); };
+  // 官方 relay 只把 data 转给同 SID 的另一角色；没有对端时回 INTERNAL（fake-relay-v2）。这类 data 先记下，
+  // 等测试调用 relayRejectPeerlessData 再应答：时机由测试掌握，不靠固定延时。
+  const peerlessData = [];
+  const relayRejectPeerlessData = () => {
+    for (const data of peerlessData.splice(0)) {
+      relayErrors.push(data);
+      if (phone?.readyState === WebSocket.OPEN) phone.send(JSON.stringify({ type: 'error', code: 'INTERNAL' }));
+    }
+  };
   phone?.on('message', data => {
     const incoming = JSON.parse(data);
     phoneMessages.push(incoming);
-    // 官方 relay 只把 data 转给同 SID 的另一角色；没有对端时回 INTERNAL，Desktop 收到后会关闭连接重连。
-    if (options.relayRejectsPeerlessData && !relayPeerOnline && incoming.type === 'data') setTimeout(() => { if (phone.readyState === 1) { relayErrors++; phone.send(JSON.stringify({ type: 'error', code: 'INTERNAL' })); } }, options.relayErrorDelayMs ?? 0);
+    if (options.relayRejectsPeerlessData && !relayPeerOnline && incoming.type === 'data') peerlessData.push(incoming);
   });
   let identity, assembler, physical = 1, message = 1, helloIssued = false, boundClientId;
   let desktopPaired = pairStatus === 'matched', retiredBridge, terminalClientSessionId;
@@ -65,8 +73,8 @@ async function fixture(t, pairStatus = 'matched', options = {}) {
   desktop.on('message', data => {
     const incoming = JSON.parse(data);
     desktopMessages.push(incoming);
-    // Desktop 对 relay 的 INTERNAL／DEVICE_OFFLINE 关闭连接后重连；夹具只建模关闭。
-    if (incoming.type === 'error' && options.reconnectOnRelayError && ['INTERNAL', 'DEVICE_OFFLINE'].includes(incoming.code)) { desktop.close(); return; }
+    // Desktop 对 relay 的 INTERNAL 关闭连接后重连；夹具只建模关闭。
+    if (options.reconnectOnRelayError && incoming.type === 'error' && incoming.code === 'INTERNAL') { desktop.close(); return; }
     if (incoming.type === 'pair_status_ack') {
       if (options.gateway?.relayProtocolVersion === 2 && Object.keys(incoming).some(key => !['type', 'terminal_sid', 'pair_status', 'server_ts'].includes(key))) return;
       const wasPaired = desktopPaired;
@@ -78,7 +86,7 @@ async function fixture(t, pairStatus = 'matched', options = {}) {
         retiredBridge = undefined;
       }
       // Desktop 进入 paired 时向手机请求任务视图。
-      if (options.mobileTaskView && desktopPaired && !wasPaired) { taskViewRequests++; desktop.send(JSON.stringify({ type: 'data', payload: { zcode_type: 'mobile-task-view-request', epoch: 'fixture-epoch' } })); }
+      if (options.mobileTaskView && desktopPaired && !wasPaired) desktop.send(JSON.stringify({ type: 'data', payload: { zcode_type: 'mobile-task-view-request', epoch: 'fixture-epoch' } }));
     }
     // V2 auth_ack 只在首次鉴权时生效；后续配对变化由 pair_status_ack 驱动。
     if (options.gateway?.relayProtocolVersion === 2 && incoming.type === 'data' && !desktopPaired) return;
@@ -155,7 +163,7 @@ async function fixture(t, pairStatus = 'matched', options = {}) {
       }
     }
   });
-  return { gateway, desktop, phone, relay, requests, bridgeOpens, respond, faults, diagnostics, desktopMessages, phoneMessages, disposedTerminals, relayPairStatus, get taskViewRequests() { return taskViewRequests; }, get relayErrors() { return relayErrors; } };
+  return { gateway, desktop, phone, relay, requests, bridgeOpens, respond, faults, diagnostics, desktopMessages, phoneMessages, disposedTerminals, relayPairStatus, relayRejectPeerlessData, relayErrors };
 }
 
 test('V2 自动继承手机终端身份，本地命名调用与手机刷新不结束共享桥', { timeout: 3000 }, async t => {
@@ -387,26 +395,37 @@ test('V2 空闲失配后的迟到桥失效通知不能破坏下一次本地附�
 test('V2 无手机配对时，官方 relay 对无接收方 data 的 INTERNAL 不回到 Desktop，本地链路保持', { timeout: 3000 }, async t => {
   const { connectHost } = await import('../gateway-client.mjs');
   // 虚拟配对让 Desktop 向手机发 data；没有配对手机时官方 relay 回 INTERNAL，Desktop 收到后关闭连接重连。
-  // 40ms 模拟上游往返，让 error 落在短调用结束之后。
-  const f = await fixture(t, 'waiting', { mobileTaskView: true, relayRejectsPeerlessData: true, relayErrorDelayMs: 40, reconnectOnRelayError: true, gateway: { relayProtocolVersion: 2 } });
+  const f = await fixture(t, 'waiting', { mobileTaskView: true, relayRejectsPeerlessData: true, reconnectOnRelayError: true, gateway: { relayProtocolVersion: 2 } });
   const dir = await mkdtemp(join(tmpdir(), 'zcode-v2-peerless-relay-'));
   t.after(() => rm(dir, { recursive: true }));
   const gatewayConfigPath = join(dir, 'config.json');
   await writeFile(gatewayConfigPath, JSON.stringify({ version: 1, port: Number(new URL(f.gateway.url).port), control_token: 'fixture-rpc-token' }));
   (await connectHost({ workspacePath: workspace, gatewayConfigPath })).close();
-  await new Promise(resolve => setTimeout(resolve, 180));
-  assert.ok(f.taskViewRequests > 0, '夹具前提：Desktop 在虚拟配对时向手机发出了 data');
-  assert.ok(f.relayErrors > 0, '夹具前提：官方 relay 对没有接收方的 data 回了 INTERNAL');
+  // 等 data 到达 relay、网关向 Desktop 宣告虚拟配对结束（本地客户端已离开）后才让 relay 应答：error 一定落在短调用之后，
+  // 不依赖机器快慢。
+  await until(() => f.phoneMessages.some(message => message.payload?.zcode_type === 'mobile-task-view-request'));
+  await until(() => f.desktopMessages.some(message => message.type === 'pair_status_ack' && message.pair_status === 'waiting'));
+  f.relayRejectPeerlessData();
+  await new Promise(resolve => setTimeout(resolve, 150));
+  assert.ok(f.relayErrors.length > 0, '夹具前提：官方 relay 对没有接收方的 data 回了 INTERNAL');
   assert.equal(f.desktop.readyState, WebSocket.OPEN, '无手机配对时 INTERNAL 只是等待重新配对，不得转发给 Desktop 触发重连');
   assert.equal(f.desktopMessages.some(message => message.type === 'error'), false, 'Desktop 不应收到 relay 的 INTERNAL');
   assert.deepEqual(f.faults, []);
   // 紧接的下一次本地调用不受影响。
   const next = await connectHost({ workspacePath: workspace, gatewayConfigPath });
+  assert.ok(next, '紧接的下一次本地调用可以附着');
   t.after(() => next.close());
 });
 
+test('V1 下无手机配对、无本地客户端时的 relay INTERNAL 仍照旧处理，V2 的修复不改变 V1 路径', { timeout: 3000 }, async t => {
+  const f = await fixture(t, 'waiting', { reconnectOnRelayError: true });
+  f.phone.send(JSON.stringify({ type: 'error', code: 'INTERNAL' }));
+  await until(() => f.desktop.readyState !== WebSocket.OPEN);
+  assert.equal(f.desktopMessages.some(message => message.type === 'error'), true, 'V1 路径保持原样：INTERNAL 仍转给 Desktop');
+});
+
 test('V2 手机上线后，Desktop 发往手机的 data 照常经网关转发', { timeout: 3000 }, async t => {
-  const f = await fixture(t, 'waiting', { mobileTaskView: true, relayRejectsPeerlessData: true, reconnectOnRelayError: true, gateway: { relayProtocolVersion: 2 } });
+  const f = await fixture(t, 'waiting', { mobileTaskView: true, reconnectOnRelayError: true, gateway: { relayProtocolVersion: 2 } });
   f.relayPairStatus('matched');
   await until(() => f.phoneMessages.some(message => message.type === 'data' && message.payload?.zcode_type === 'mobile-task-view-request'));
   assert.equal(f.desktop.readyState, WebSocket.OPEN);

@@ -1,18 +1,21 @@
 {
   "ticket": "网关本地 RPC 闪断修复（分支 fix/gateway-local-rpc-flap）",
-  "scope": "已鉴权、没有手机配对也没有本地客户端时，不再把官方 relay 的 INTERNAL 转发给 Desktop；隔离宿主 A/B/A 端测",
+  "scope": "V2 下已鉴权、没有手机配对也没有本地客户端时，不再把官方 relay 的 INTERNAL 转发给 Desktop；隔离宿主 A/B/A 端测与审查修正",
   "verifiedAt": "2026-12-10",
   "candidate": {
     "baseline": "dev@184c00e",
     "branch": "fix/gateway-local-rpc-flap（独立 worktree，未推送）",
     "gatewayBuilds": {
       "unfixed": "0.12.0 线上部署构建 4b2e507a（只读运行）",
-      "fixed": "修复后源码 构建 7cdaa75d"
+      "fixed": "端测时的修复后源码 构建 7cdaa75d"
     }
   },
   "tdd": {
-    "red": "新增用例在未修复的网关上失败：断言“无手机配对时 INTERNAL 只是等待重新配对，不得转发给 Desktop 触发重连”，Desktop 连接 readyState 3 !== 1（2 项中 1 项失败，EXIT=1）",
-    "green": "gateway-rpc 17 项全部通过（EXIT=0）",
+    "red": "新增用例在未修复的网关上运行：回归用例失败，断言“无手机配对时 INTERNAL 只是等待重新配对，不得转发给 Desktop 触发重连”，Desktop 连接 readyState 3 !== 1（2 项中 1 项失败，EXIT=1）",
+    "redNote": "另一项是保护性用例（V2 手机上线后，Desktop 发往手机的 data 照常经网关转发），在未修复代码上同样通过，用来拦住面过宽的修法",
+    "green": "gateway-rpc.test.mjs 中按名称筛选的相关用例 17 项通过（EXIT=0）；全文件随后在完整测试中通过",
+    "redLog": ".scratch/logs/tdd-red-2.log（不入库）",
+    "greenLog": ".scratch/logs/tdd-green-3.log（不入库）",
     "rejectedCandidates": [
       "拦下无手机配对时 Desktop 发往手机的 data：面过宽，手机刚失配后晚到的 bootstrap 响应无法送回 relay（waiting-stale-bootstrap 失败）",
       "只以“已鉴权且无手机配对”为条件：跳过了本地客户端仍在场时的既有路径（“已鉴权 relay 的 INTERNAL 不截断正在执行的本地 RPC”失败），于是加上“也没有本地客户端”"
@@ -25,11 +28,31 @@
     "fail": 0,
     "exitCode": 0,
     "durationMs": 344895,
-    "afterDocChanges": "CHANGELOG 与 debug 技能更新后单跑 tests/release-build.test.mjs：8 项通过（EXIT=0）"
+    "afterDocChanges": "CHANGELOG 与 debug 技能更新后单跑 tests/release-build.test.mjs：8 项通过（EXIT=0）",
+    "log": ".scratch/logs/common-full-3.log（不入库）"
   },
+  "review": {
+    "what": "双轴审查（规范、规格）后的修正：修复限定 V2、提前返回移入 error 分支；回归用例改为等虚拟配对结束后由测试触发 relay 应答，不再依赖固定延时；新增 V1 保护性用例；更正文档与证据的表述",
+    "red": "V1 保护性用例在审查前的网关上失败（V1 下的 INTERNAL 也被忽略，Desktop 不关闭）：3 项中 1 项失败，EXIT=1。把 gateway.mjs 临时换回基点后，重写后的回归用例以同一条断言失败、V1 用例通过，说明回归用例仍有检出力",
+    "green": "网关修正后 3 项全部通过（EXIT=0）",
+    "scope": "只跑了启动真实网关的四个测试文件（gateway-rpc、gateway、gateway-local、terminal-gateway）：92 项通过（EXIT=0）；完整测试没有重跑",
+    "logs": [
+      ".scratch/logs/review-red.log（不入库）",
+      ".scratch/logs/review-red-base.log（不入库）",
+      ".scratch/logs/review-green.log（不入库）",
+      ".scratch/logs/review-gateway-tests.log（不入库）"
+    ],
+    "afterE2E": "端测在构建 7cdaa75d 上进行；其后网关源码把提前返回移入 error 分支并限定 V2，在 V2 下与端测时的行为等价，由契约测试覆盖，没有重跑端测"
+  },
+  "behaviorNotes": [
+    "修复只作用于 V2：V1 下该状态的 INTERNAL 仍照旧处理，有保护性用例",
+    "真实手机失配后，Desktop 发往手机的晚到 data 得到的 INTERNAL 同样不再转发；这一点只有条件层面的契约覆盖，没有真实手机验证",
+    "被忽略的 INTERNAL 不写入错误日志，也不再走原路径的清理：此时没有本地客户端，挂起的 bootstrap 请求改为等 Desktop 应答或 5 秒超时，不再被提前拒绝；其余状态更新在该状态下本就不改变任何值"
+  ],
   "isolatedHost": {
     "desktop": "ZCode 4.2.0.11320 补丁副本（local-only v3），独立的 lab 根与用户目录，远控传输层为真实代码",
-    "relay": "回环中继夹具：按 V2 契约回应鉴权与配对查询（始终 waiting）；对没有接收方的 data 延迟 60 或 150ms 回 error INTERNAL",
+    "relay": "回环中继夹具：按 V2 契约回应鉴权与配对查询（始终 waiting）；对没有接收方的 data 延迟 60 或 150ms 回 error INTERNAL（依据官方源码快照 packages/shared/test/fixtures/fake-relay-v2.ts）",
+    "logs": ".scratch/lab/logs（不入库）：逐组探针结果、中继与网关错误日志、Desktop 传输层状态迁移的精简记录；含本机信息的注册表快照与 Desktop 宿主日志已删除",
     "probe": "源码版公共客户端 connectHost 附着后立即关闭；默认 30ms 后再调用一次；hold 表示第一次调用附着后保持的时长；全程约每 60ms 采样一次网关 /health",
     "order": "A 未修复 → B 修复后 → A′ 切回未修复；同一 Desktop 副本全程运行，切换网关后由 Desktop 自行重连",
     "fields": "每组的中继计数、网关错误日志与 Desktop 传输层状态都按该组探针的运行时间窗统计；gatewayErrorLog 中 upstreamError 为上游 relay 错误，desktopClosedWithoutCode 为 Desktop 不带状态码关闭连接（1005）",
@@ -300,7 +323,8 @@
     "fixed": "每轮只有 paired → waiting_terminal → paired → waiting_terminal，没有 connecting"
   },
   "notCovered": [
-    "真实官方 relay 的应答没有直接采集：线上 error 的具体代码因网关日志脱敏未读到，由 Desktop 的反应类别与 relay 契约推定为 INTERNAL；夹具按该契约模拟。",
+    "真实官方 relay 的应答没有直接采集：线上 error 的具体代码因网关日志脱敏未读到；“没有接收方时回 INTERNAL”依据官方源码快照自带的 fake-relay-v2，回环夹具按它模拟。",
+    "V1 路径没有改动，也没有验证 V1 下是否存在同类闪断。",
     "与真实手机配对共存只有契约测试覆盖，隔离宿主没有真实手机。",
     "探针只做附着与关闭，没有跑命名插件的完整流程；附着路径相同，差别只在附着之后的业务 RPC。",
     "修复只在独立工作树，日常网关仍是未修复的 0.12.0 部署构建；按发布与 setup 激活流程上线后才生效。"
