@@ -23,6 +23,8 @@
 
 > **使用说明**：更新 common 不会替换正在运行的网关。更新后按 setup 的升级步骤重新执行 Status，出现候选待激活（`candidate_pending_activation`）时重载网关（Restart），两个修复才生效；可在网关诊断里核对 `gatewayBuildId` 是否为含本修复的构建。
 
+> **发布验证**：在候选提交 `e8f43f2` 上根级发布工具契约测试 94 项通过；common 完整测试 531 项是在加入离线包素材缓存之前的候选提交 `2f249c1` 上跑的，此后 common 的源码和测试没有变化，只补跑了读取 `docs` 目录的 11 个测试文件共 159 项，全部通过。插件 ZIP 与 Windows x64 四插件离线包已通过匿名下载核验。隔离数据根验收：用包内便携 Node 与随包 `zcode.cjs` 从离线包安装四插件，版本、启用状态与依赖检查通过；已安装的 common 0.12.1 与本轮构建一致，对本机 `4.2.0.11320` 原包只读选档正确，`forget` 预演返回 `no_stale_state`；已安装 title 0.5.2 的发布入口 `status` 与 `doctor` 返回 `not_configured`，`install --check-only` 通过。未在日常宿主应用补丁，未用真实手机与官方 relay 验证。
+
 ## [0.12.0] - 2026-12-09
 
 local-only 新增 Windows x64 ZCode `4.2.0.11320` 适配，并为 Desktop 自升级或卸载重装后挡住新包的旧补丁状态补上清理入口 `forget`；原版备份存在但读不了时，各命令改为返回带原因的回执、不再抛系统错误。固定协议库 `vendor/conversation-wire.js` 重建到 ZCode 4.2.0 公开源码，选区引用不再受 8 条上限限制、4.2.0 新增的可选字段在解码后保留，重建过程脚本化并固化为契约测试。
