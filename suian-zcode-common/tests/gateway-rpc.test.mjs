@@ -326,6 +326,213 @@ test('V2 手机直接建桥时也能识别并继承终端身份', { timeout: 300
   assert.deepEqual(f.faults, []);
 });
 
+test('V2 手机不带归属建桥后，本地客户端接入不结束手机正在使用的桥', { timeout: 3000 }, async t => {
+  const { connectHost } = await import('../gateway-client.mjs');
+  const f = await fixture(t, 'matched', { terminalOwnerHost: true, gateway: { relayProtocolVersion: 2 } });
+  // 旧页面没有认领协议：手机直接建桥时不带 terminalClientSessionId，此时网关也没有可继承的归属。
+  f.phone.send(JSON.stringify({ type: 'data', payload: { zcode_type: 'workspace-bridge-open', requestId: 'phone-anonymous-open',
+    bridgeSessionId: 'phone-anonymous-bridge', bridgeGeneration: 1, workspaceKey: workspace } }));
+  await until(() => f.phoneMessages.some(m => m.payload?.requestId === 'phone-anonymous-open'));
+  // 网关为手机建桥时没有归属可继承，必须自己认领；无主桥会被下一个带身份的 bootstrap 结束。
+  const claimed = f.desktopMessages.filter(m => ['bootstrap-request', 'workspace-bridge-open'].includes(m.payload?.zcode_type)).map(m => m.payload.terminalClientSessionId);
+  assert.equal(claimed.length, 2, '手机直接建桥只需网关内部握手与建桥两次请求');
+  assert.ok(claimed[0] && claimed[0] === claimed[1], '内部握手与建桥应带同一个网关认领的归属');
+  const dir = await mkdtemp(join(tmpdir(), 'zcode-anonymous-phone-'));
+  t.after(() => rm(dir, { recursive: true }));
+  const gatewayConfigPath = join(dir, 'config.json');
+  await writeFile(gatewayConfigPath, JSON.stringify({ version: 1, port: Number(new URL(f.gateway.url).port), control_token: 'fixture-rpc-token' }));
+  const host = await connectHost({ workspacePath: workspace, gatewayConfigPath }).then(value => ({ value }), error => ({ error }));
+  t.after(() => host.value?.close());
+  assert.equal(host.error, undefined, '本地接入不应被桥失效通知打断：' + JSON.stringify(host.error?.diagnostic ?? null));
+  assert.deepEqual(f.faults, [], '本地接入不能让 Desktop 结束手机正在使用的桥');
+  assert.equal(f.bridgeOpens.length, 1, '本地接入应沿用手机已建立的桥，不另建桥');
+  assert.equal(f.desktopMessages.filter(m => m.payload?.zcode_type === 'bootstrap-request').at(-1).payload.terminalClientSessionId, claimed[0], '本地握手沿用已认领的归属');
+  // 本地调用结束并退出后，手机仍能在同一座桥上继续调用。
+  const pending = host.value.call('fixture', 'local-after-attach', []);
+  await until(() => f.requests.some(([header]) => header[3] === 'local-after-attach'));
+  f.respond([201, f.requests.find(([header]) => header[3] === 'local-after-attach')[0][1]], 'local-ok');
+  assert.deepEqual(await pending, 'local-ok');
+  host.value.close();
+  let health;
+  for (let i = 0; i < 100; i++) {
+    health = await (await fetch(f.gateway.url.replace('ws:', 'http:').replace('/ws', '/health'))).json();
+    if (health.local_clients === 0) break;
+    await new Promise(resolve => setTimeout(resolve, 2));
+  }
+  assert.equal(health.local_clients, 0);
+  const phoneIdentity = { bridgeSessionId: 'phone-anonymous-bridge', bridgeGeneration: 1 };
+  const phoneAssembler = new Assembler({ identity: phoneIdentity });
+  let phoneReply;
+  f.phone.on('message', data => {
+    const p = JSON.parse(data).payload;
+    if (p?.zcode_type !== 'rpc-frame') return;
+    const result = phoneAssembler.accept(parse(p));
+    if (result.kind === 'complete') phoneReply = unpack(result.bytes);
+  });
+  // 桥建立时网关已向手机发送初始化帧，先补入该帧再验证手机的请求与回复。
+  for (const m of f.phoneMessages) {
+    if (m.payload?.zcode_type === 'rpc-frame' && m.payload.bridgeSessionId === phoneIdentity.bridgeSessionId) phoneAssembler.accept(parse(m.payload));
+  }
+  for (const frame of encode(pack([100, 0, 'fixture', 'phone-after-local'], []), { ...phoneIdentity, firstPhysicalSeq: 1, messageSeq: 1 })) {
+    f.phone.send(JSON.stringify({ type: 'data', payload: frame }));
+  }
+  await until(() => f.requests.some(([header]) => header[3] === 'phone-after-local'));
+  f.respond([201, f.requests.find(([header]) => header[3] === 'phone-after-local')[0][1]], 'phone-ok');
+  await until(() => phoneReply !== undefined);
+  assert.deepEqual(phoneReply, [[201, 0], 'phone-ok']);
+  assert.equal(f.bridgeOpens.length, 1, '手机继续使用原桥，不因本地接入与退出而重建');
+  assert.deepEqual(f.faults, []);
+});
+
+test('V2 命名附着矩阵：任务导航、本地并发与中继 INTERNAL 不以终端归属结束打断在线桥', async t => {
+  const { connectHost } = await import('../gateway-client.mjs');
+  const draft = 'C:\\Users\\fixture\\workspace\\draft-attach-matrix';
+  const gatewayOptions = { relayProtocolVersion: 2 };
+  const noOwnerEnded = f => assert.equal(f.diagnostics.some(d => d.bridgeReason === 'terminal-owner-ended'), false,
+    '不得出现终端归属结束引起的桥失效：' + JSON.stringify(f.diagnostics.map(d => [d.phase, d.causeCode, d.localClients, d.rpcInFlight])));
+  const configFor = async (t, f) => {
+    const dir = await mkdtemp(join(tmpdir(), 'zcode-attach-matrix-'));
+    t.after(() => rm(dir, { recursive: true }));
+    const gatewayConfigPath = join(dir, 'config.json');
+    await writeFile(gatewayConfigPath, JSON.stringify({ version: 1, port: Number(new URL(f.gateway.url).port), control_token: 'fixture-rpc-token' }));
+    return gatewayConfigPath;
+  };
+  // 附着结果统一成 { value } 或 { error }，便于断言失败时打印诊断。
+  const attach = (gatewayConfigPath, options = {}) => connectHost({ workspacePath: workspace, gatewayConfigPath, handshakeTimeoutMs: 2000, ...options })
+    .then(value => ({ value }), error => ({ error }));
+  const settled = async (t, observed) => {
+    const { value, error } = await observed;
+    t.after(() => value?.close());
+    assert.equal(error, undefined, '附着不应失败：' + JSON.stringify(error?.diagnostic ?? null));
+    return value;
+  };
+  // 任务导航附着：带任务身份开桥，宿主对网关内部的会话归属查询应答后才完成附着。
+  const attachTask = async (f, gatewayConfigPath) => {
+    const observed = attach(gatewayConfigPath, { workspacePath: draft, sessionId: 'session_matrix' });
+    await until(() => f.requests.some(([header]) => header[3] === 'getTaskMeta'));
+    const [header] = f.requests.find(([header]) => header[3] === 'getTaskMeta');
+    f.respond([201, header[1]], { taskId: 'session_matrix', workspacePath: draft });
+    return observed;
+  };
+  const openPhoneBridge = async (f, owner) => {
+    f.phone.send(JSON.stringify({ type: 'data', payload: { zcode_type: 'workspace-bridge-open', requestId: 'phone-matrix-open',
+      bridgeSessionId: 'phone-matrix-bridge', bridgeGeneration: 1, workspaceKey: workspace, ...(owner ? { terminalClientSessionId: owner } : {}) } }));
+    await until(() => f.phoneMessages.some(m => m.payload?.requestId === 'phone-matrix-open'));
+  };
+
+  for (const [name, pairStatus, prepare] of [
+    ['无手机', 'waiting', null],
+    ['手机已带归属建桥', 'matched', f => openPhoneBridge(f, 'phone-matrix-owner')],
+    ['手机未带归属建桥', 'matched', f => openPhoneBridge(f)],
+  ]) await t.test(`任务导航附着：${name}`, { timeout: 3000 }, async t => {
+    const f = await fixture(t, pairStatus, { terminalOwnerHost: true, taskDirectories: { session_matrix: draft }, gateway: gatewayOptions });
+    await prepare?.(f);
+    await settled(t, attachTask(f, await configFor(t, f)));
+    noOwnerEnded(f);
+    assert.equal(f.bridgeOpens.length, 1, '任务导航附着沿用已有桥，没有时只建一座桥');
+  });
+
+  for (const [name, pairStatus, prepare] of [
+    ['无手机', 'waiting', null],
+    ['手机在线且未带归属建桥', 'matched', f => openPhoneBridge(f)],
+  ]) await t.test(`两个本地客户端并发附着：${name}`, { timeout: 3000 }, async t => {
+    const f = await fixture(t, pairStatus, { terminalOwnerHost: true, gateway: gatewayOptions });
+    await prepare?.(f);
+    const gatewayConfigPath = await configFor(t, f);
+    for (const observed of await Promise.all([attach(gatewayConfigPath), attach(gatewayConfigPath)])) await settled(t, observed);
+    noOwnerEnded(f);
+    assert.equal(f.bridgeOpens.length, 1, '两个本地客户端共用同一座桥');
+  });
+
+  await t.test('两个本地客户端并发附着：一个在内部会话查询中途退出，另一个继续使用同一座桥', { timeout: 3000 }, async t => {
+    const f = await fixture(t, 'waiting', { terminalOwnerHost: true, taskDirectories: { session_matrix: draft }, gateway: gatewayOptions });
+    const leaving = new WebSocket(f.gateway.url.replace('/ws', '/rpc'), { headers: { Authorization: 'Bearer fixture-rpc-token' } });
+    t.after(() => leaving.terminate());
+    await once(leaving, 'open');
+    leaving.send(JSON.stringify({ type: 'attach', workspace_path: draft, session_id: 'session_matrix' }));
+    await until(() => f.requests.some(([header]) => header[3] === 'getTaskMeta'));
+    // 查询未应答就离开：网关宣告失配，桥留给还没结束的内部查询。
+    const closed = once(leaving, 'close'); leaving.close(); await closed;
+    const gatewayConfigPath = await configFor(t, f);
+    const client = await settled(t, attach(gatewayConfigPath));
+    assert.equal(f.bridgeOpens.length, 1, '后到的本地客户端沿用已有桥');
+    const [header] = f.requests.find(([header]) => header[3] === 'getTaskMeta');
+    f.respond([201, header[1]], { taskId: 'session_matrix', workspacePath: draft });
+    const pending = client.call('fixture', 'after-peer-left', []);
+    await until(() => f.requests.some(([header]) => header[3] === 'after-peer-left'));
+    f.respond([201, f.requests.find(([header]) => header[3] === 'after-peer-left')[0][1]], 'still-attached');
+    assert.deepEqual(await pending, 'still-attached');
+    noOwnerEnded(f);
+    assert.equal(f.bridgeOpens.length, 1);
+  });
+
+  await t.test('手机更换终端但保持配对且仍持有桥：本地接入不结束手机的桥', { timeout: 3000 }, async t => {
+    const f = await fixture(t, 'matched', { terminalOwnerHost: true, gateway: gatewayOptions });
+    const ack = terminal_sid => f.phone.send(JSON.stringify({ type: 'pair_status_ack', pair_status: 'matched', terminal_sid, server_ts: 1 }));
+    ack('relay-phone-a');
+    await openPhoneBridge(f, 'phone-matrix-owner');
+    // 同一手机换终端重连：仍然 matched，手机页面的身份与桥都还在。
+    ack('relay-phone-b');
+    await until(() => f.desktopMessages.some(m => m.type === 'pair_status_ack' && m.terminal_sid === 'relay-phone-b'));
+    await settled(t, attach(await configFor(t, f)));
+    noOwnerEnded(f);
+    assert.equal(f.bridgeOpens.length, 1, '本地接入沿用手机的桥');
+    assert.equal(f.desktopMessages.filter(m => m.payload?.zcode_type === 'bootstrap-request').at(-1).payload.terminalClientSessionId, 'phone-matrix-owner');
+  });
+
+  await t.test('一个在内部会话查询中途退出：随后的 relay 心跳应答不让下一个本地客户端结束仍在使用的桥', { timeout: 3000 }, async t => {
+    const f = await fixture(t, 'waiting', { terminalOwnerHost: true, taskDirectories: { session_matrix: draft }, gateway: gatewayOptions });
+    const leaving = new WebSocket(f.gateway.url.replace('/ws', '/rpc'), { headers: { Authorization: 'Bearer fixture-rpc-token' } });
+    t.after(() => leaving.terminate());
+    await once(leaving, 'open');
+    leaving.send(JSON.stringify({ type: 'attach', workspace_path: draft, session_id: 'session_matrix' }));
+    await until(() => f.requests.some(([header]) => header[3] === 'getTaskMeta'));
+    const closed = once(leaving, 'close'); leaving.close(); await closed;
+    // 没有配对手机时 relay 对心跳回 waiting：已鉴权、无本地客户端，照旧处理并转给 Desktop。
+    const waiting = () => f.desktopMessages.filter(m => m.type === 'pair_status_ack' && m.pair_status === 'waiting').length;
+    const before = waiting();
+    f.phone.send(JSON.stringify({ type: 'pair_status_ack', pair_status: 'waiting', terminal_sid: '', server_ts: 1 }));
+    await until(() => waiting() > before);
+    await settled(t, attach(await configFor(t, f)));
+    noOwnerEnded(f);
+    assert.equal(f.bridgeOpens.length, 1, '桥仍由未结束的内部查询使用，下一个本地客户端沿用同一归属');
+    const [header] = f.requests.find(([header]) => header[3] === 'getTaskMeta');
+    f.respond([201, header[1]], { taskId: 'session_matrix', workspacePath: draft });
+  });
+
+  await t.test('不带身份的手机 bootstrap 仍不带身份转给 Desktop，不由网关代为认领', { timeout: 3000 }, async t => {
+    // 页面身份换代由真实手机 bootstrap 决定：旧页面不带身份时，Desktop 按原样结束当前归属。
+    const f = await fixture(t, 'matched', { terminalOwnerHost: true, gateway: gatewayOptions });
+    f.phone.send(JSON.stringify({ type: 'data', payload: { zcode_type: 'bootstrap-request', requestId: 'phone-anonymous-bootstrap' } }));
+    await until(() => f.desktopMessages.some(m => m.payload?.requestId === 'phone-anonymous-bootstrap'));
+    assert.equal(f.desktopMessages.find(m => m.payload?.requestId === 'phone-anonymous-bootstrap').payload.terminalClientSessionId, undefined);
+    assert.equal(f.phoneMessages.find(m => m.payload?.requestId === 'phone-anonymous-bootstrap').payload.zcode_type, 'bootstrap-response');
+    assert.deepEqual(f.faults, []);
+  });
+
+  await t.test('中继对无对端 data 回 INTERNAL：本地客户端在线时不回到 Desktop，随后的附着成功', { timeout: 3000 }, async t => {
+    // 虚拟配对让 Desktop 向手机发 data；没有配对手机时官方 relay 回 INTERNAL。
+    const f = await fixture(t, 'waiting', { terminalOwnerHost: true, mobileTaskView: true, relayRejectsPeerlessData: true, reconnectOnRelayError: true, gateway: gatewayOptions });
+    const gatewayConfigPath = await configFor(t, f);
+    const local = new WebSocket(f.gateway.url.replace('/ws', '/rpc'), { headers: { Authorization: 'Bearer fixture-rpc-token' } });
+    t.after(() => local.terminate());
+    await once(local, 'open');
+    await until(() => f.phoneMessages.some(m => m.payload?.zcode_type === 'mobile-task-view-request'));
+    const matched = () => f.desktopMessages.filter(m => m.type === 'pair_status_ack' && m.pair_status === 'matched').length;
+    const before = matched();
+    f.relayRejectPeerlessData();
+    // 已鉴权的 INTERNAL 只影响手机配对：网关向 Desktop 重申虚拟配对，不转发错误。
+    await until(() => matched() > before);
+    assert.ok(f.relayErrors.length > 0, '夹具前提：官方 relay 对没有接收方的 data 回了 INTERNAL');
+    assert.equal(f.desktop.readyState, WebSocket.OPEN);
+    assert.equal(f.desktopMessages.some(m => m.type === 'error'), false, 'Desktop 不应收到 relay 的 INTERNAL');
+    const gone = once(local, 'close'); local.close(); await gone;
+    await settled(t, attach(gatewayConfigPath));
+    noOwnerEnded(f);
+    assert.deepEqual(f.faults, []);
+  });
+});
+
 test('V2 终端身份随真实配对更新，虚拟配对不能复活旧手机身份', async t => {
   for (const event of ['waiting', 'waiting-stale-bootstrap', 'replacement', 'relay-error', 'anonymous-bootstrap', 'same-terminal-heartbeat', 'nonfatal-error']) {
     await t.test(event, { timeout: 3000 }, async t => {
