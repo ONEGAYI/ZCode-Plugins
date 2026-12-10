@@ -407,7 +407,14 @@
       "bridgeReady": true,
       "bridgeInitialized": true
     },
-    "matches": "与线上 43 次 rpcInFlight=1 的记录逐字段一致；attach 耗时约 16–22ms，落在线上 20–95ms 区间内",
+    "matches": {
+      "sameInAll44": "阶段 desktop_payload、载荷类型 bridge-degraded、原因 terminal-owner-ended、localClients=1、bridgeReady 与 bridgeInitialized 为 true：契约诊断的这些字段与线上 44 次相同。载荷类型与原因同时是筛选同码记录的条件",
+      "sameIn43": "rpcInFlight=1：与线上 44 次里的 43 次相同，另 1 次是 8",
+      "sameIn38": "clientPhase=attach：与线上 44 次里的 38 次相同，另 6 次是 rpc 阶段",
+      "notDone": "没有做逐条对应：证据只有按字段各自的统计，没有阶段与并发数的交叉分布，不能说契约诊断与某 43 次逐条一致",
+      "elapsed": "契约用例的 attach 耗时约 16–22ms，与线上 38 次的 20–95ms 只在 20–22ms 重合。耗时不是诊断字段，不作匹配依据",
+      "sameCodeIsNotSameCause": "同码不等于同根因：根因定位只依据 desktopEvidence 里 Desktop 4.1.2 与 4.2.0 两次失败的日志，这两条日志只支持这两次的触发路径，不支持其余 42 次"
+    },
     "secondEntry": "“本地客户端在内部会话查询未结束时离开”同样能复现，诊断只差 rpcInFlight=2（多出的是已离开客户端未应答的内部查询）。线上 44 次里 43 次为 1、1 次为 8，没有 2，这一入口在线上的占比没有证据"
   },
   "rootCause": {
