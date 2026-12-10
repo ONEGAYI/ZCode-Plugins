@@ -50,6 +50,7 @@ Desktop 未连接时，先检查远控面板的状态与错误，再结合日志
 - 用 `id` 关联网关记录与调用方的 `diagnostic.id`。命名插件在 `runner.log.jsonl` 中保留 `stage` 和 `diagnostic`；MCP 在结构化错误、会话工件详情错误及 GLM 部分查询错误中保留诊断，并向宿主收集的 MCP stderr 写 `tool_error` 记录。MCP stdout 仍只承载协议。
 - `phase` 标识网关或解析边界；`clientPhase` 区分健康检查、连接、附着、Channel 初始化和 RPC 调用。`elapsedMs` 从本次 `connectHost` 开始计时，非单次业务 RPC 耗时。`bridgeReady`／`bridgeInitialized` 在已知时区分桥就绪与协议初始化；`closeCode` 和 `source` 定位异常关闭来自 Desktop、上游或本地 RPC。
 - `causeCode` 为受控底层原因；帧故障附实际 `seq`／`messageSeq` 与预期序号等数值。`bridge_degraded` 配合 `bridgeReason` 表示桥生命周期失效，不能直接认定帧正文损坏。外层既有 `reasonCode` 和结果未知语义保留，不自动重试写操作。
+- `bridge_degraded` 且 `bridgeReason=terminal-owner-ended`：Desktop 结束了一座桥。同一条原因不止一条路径，先分清是哪条再下结论。读 Desktop 主进程日志（`~/.zcode/v2/logs/<日期>.log`，改过数据目录时在对应目录下；时间是本地时间，网关诊断的 `at` 是 UTC）里失败时刻前后的 `[web-remote-control]` 行：每次传输状态切换都写 `V2 device state`（失配宽限定时器在离开 `paired` 时启动、回到 `paired` 时清除），运行时失败与停止窗口运行时各有专属日志（`runtime closed`、`stopped window`）。日志完整（失败时刻前后有 `[web-remote-control]` 行）且三者都没有记录，才指向某个 bootstrap-request 带了与当前归属不同或缺省的身份，Desktop 据此换归属并结束当前桥；`rpcInFlight` 为 1、客户端停在 attach，多半是客户端自己的 bootstrap 还没应答。这一判别只在两条已核对的日志上验证过（Desktop 4.1.2 与 4.2.0），日志缺失或时间窗没对齐的同码记录不能这样下结论。失效通知命中的是空闲后复用的旧桥时，见坑索引 K30；命中的是正在使用的桥时，见 K35。仍出现后一种时，先核对 `gatewayBuildId` 是否为含对应修复的构建。
 - `gatewayVersion`／`gatewayBuildId` 是实际运行网关身份；`desktopVersion` 来自成功的 bootstrap，可能只到应用报告的三段版本，不能当成完整安装包版本。未知原因仅保留白名单支持的异常类型，不收集原始异常文本、堆栈、正文或完整帧。Host 协议允许的字符串或 `null` 拒绝值保留原值，不强制包装或附加诊断对象。
 - 命名日志不可写时，stderr 另报 `runner_log_failed` 与文件系统错误码；原命令结果不因诊断写入失败而重发。
 

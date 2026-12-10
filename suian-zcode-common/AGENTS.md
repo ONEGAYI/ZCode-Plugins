@@ -7,8 +7,8 @@
 - 只有网关是常驻独立进程，其他能力是调用方导入的模块；提取代码不代表所有插件自动增加这些行为。
 - 网关只绑定 `127.0.0.1`，不读取远控链接或 ZCode 凭据、不记录消息体。本地工作区复用窗口 Host 的一个物理桥，隔离客户端 RPC 编号；共存声明必须区分隔离测试与真实手机验收。实验性 terminal 模式通过调用方的 `getToken` 获取一次性终端 token，Desktop 直连官方 relay；同设备只允许一个 terminal，收到 KICKED 后停止连接，不自动争抢。
 - 默认 relay 模式保留官方鉴权与手机共存；显式 local-only 模式仅处理回环 Desktop 的注册、就绪和心跳，不连接官方 relay、不使用传入的 pass_hash，也不宣称官方身份已验证。本地 RPC 仍要求当前用户 control_token；设备入口信任本机进程，拒绝浏览器 Origin。旧配置无 mode 时按 relay 兼容，不因网络失败自动切换。
-- V2 从手机 bootstrap/建桥请求识别 `terminalClientSessionId`，共享桥初次继承该身份；本地先接入时生成连接内的归属标识。本地客户端存在期间，手机 bootstrap、内部 bootstrap 与建桥映射到稳定的 Desktop 侧归属，防止 3.17.1 在手机页面重连时销毁在途 RPC。无人保桥时，真实手机 bootstrap 恢复页面身份换代，让 Desktop 释放旧页面终端资源；内部握手不主动换绑。不重放模型或改名调用。
-- 终端身份仅存于当前连接内存，不替代官方鉴权。真实失配、relay 错误或终端更换清除手机身份；存在本地客户端时保留 Desktop 侧归属，最后本地客户端退出且手机未配对时释放。`terminal_sid` 只识别 relay 终端更换，不能作为 `terminalClientSessionId` 使用；虚拟配对不恢复旧手机身份。
+- V2 从手机 bootstrap/建桥请求识别 `terminalClientSessionId`，共享桥初次继承该身份；本地先接入或没有身份可继承时，由网关生成连接内的归属标识。网关自己发起的握手与建桥必须带归属：没有归属的桥会被下一个带身份的 bootstrap 结束。本地客户端存在期间，手机 bootstrap、内部 bootstrap 与建桥映射到稳定的 Desktop 侧归属，防止 3.17.1 在手机页面重连时销毁在途 RPC。无人保桥时，真实手机 bootstrap 恢复页面身份换代，让 Desktop 释放旧页面终端资源；不带身份的手机 bootstrap 不由网关代为认领，内部握手不主动换绑。不重放模型或改名调用。
+- 终端身份仅存于当前连接内存，不替代官方鉴权。真实失配、relay 错误或终端更换清除手机身份；Desktop 侧归属与物理桥同生命周期：网关仍持有桥时归属冻结；手机失配、出错或更换终端，或本地连接离开且手机未配对时，桥已释放且没有本地客户端才释放归属，由下一次握手建立新归属。最后一个本地连接离开不等于桥已无人使用，已离开客户端未结束的内部会话查询仍在用桥；此时换归属会让 Desktop 结束这座在用的桥。`terminal_sid` 只识别 relay 终端更换，不能作为 `terminalClientSessionId` 使用；虚拟配对不恢复旧手机身份。
 - V2 下已鉴权、没有手机配对也没有本地客户端时，官方 relay 的 `INTERNAL` 不转发给 Desktop。依据只有回环对照：此时 Desktop 发往手机的 data 没有接收方（本地 RPC 的虚拟配对会让 Desktop 向手机发这类 data），官方 fake-relay-v2 对这类 data 回 `INTERNAL`，转发它会让 Desktop 关闭连接重连（4.2.0 实测）。这是按状态处理，不表示该状态下的 `INTERNAL` 都无害：线上应答的来源、同码的其它故障、与真实手机共存都没有验证，排障时不要把它当作已排除的原因；网关对被忽略的 `INTERNAL` 不写日志。真实手机失配后的晚到 data 同样适用，V1 路径不变。手机失配后晚到的手机请求仍照常把响应送回 relay；手机配对期间的 `INTERNAL` 与失配通知照旧处理。
 - relay 的 `relayProtocolVersion`／配置 `relay_protocol_version` 缺省为 1；3.16 显式选择 2，转发 Desktop 一次性 token 与 MID，不另占 terminal。V2 消息严格区分 server_ts／client_ts，使用 Unix 秒；将 auth_ack 转成配对通知时不得带 device_sid。3.16 local-only 自 LO-04 起进入产品 setup：LO-02 交付完全短路补丁（登录/HTTP 注册/取令牌短路 + 回环 WS，网关字节不改，[补丁证据](../suian-zcode-app-mcp/docs/local-only/02-patch-evidence.md)）；LO-03 升级补丁 v2 补齐无登录冷启动自动触发、重连恢复与 signed-out 事件隔离（[生命周期证据](../suian-zcode-app-mcp/docs/local-only/03-lifecycle-evidence.md)）；LO-04 把预检、准备与外部应用命令接入 setup 产品流程并在真实构建包上完成 lab 端到端验证（[setup 集成证据](../suian-zcode-app-mcp/docs/local-only/04-setup-integration-evidence.md)）。放行以补丁工具字节身份判定为准，不泛化支持其它 3.16 包；在线 relay 与用户日常安装验收仍为未验项，旧模式测试不构成 3.16 离线证据。
 - Windows 安装器按显式 ZcodeAppVersion 或宿主 ZCODE_APP_VERSION 自动选择协议与官方地址；没有新版本信息时保留已配置协议。升级时只迁移旧官方地址，自定义上游、端口、令牌和原环境备份保留；旧配置缺少协议字段按 V1 兼容，不能把无版本依据的默认值当作 3.16 就绪证据。
@@ -37,7 +37,7 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 
 | 路径 | 职责 |
 | --- | --- |
-| gateway.mjs | 唯一 relay V1/V2 网关、一次性 token 转发、手机终端身份识别与内部握手/建桥继承、同进程 bootstrap 分流及健康状态 |
+| gateway.mjs | 唯一 relay V1/V2 网关、一次性 token 转发、手机终端身份识别、内部握手与建桥的归属认领和随桥冻结、同进程 bootstrap 分流及健康状态 |
 | gateway-build.mjs | 两栖指纹：部署布局按 deployment.json 清单校验摘要并输出 buildId（篡改即失败）；源码布局对固定执行依赖与启动链计算指纹；首次加载即固定，/health 不重读磁盘 |
 | gateway-deploy.mjs | 网关运行闭包部署（PKG-05）：deployments/<buildId> 真实副本与逐文件摘要、launchers 稳定启动器安装、active-gateway.json 原子切换（独立于 Toast 记录）、部署校验与 CLI（--deploy/--status/--activate 等） |
 | gateway-launcher.ps1 | 稳定启动器模板（复制到 launchers/run.ps1）：读活动网关记录启动部署目录的网关，等待子进程并传回退出码；缺失记录或部署时以退出码 3/4 明确失败；拉起前健康门探测（健康即幂等退出、fail-open），网关日志落 `logs/gateway-<yyyyMMdd-HHmmss>.{out,error}.log` 启动批次对，拉起前清理 7 天窗口外批次并迁移删除旧根目录单文件（0.8.0 起） |
@@ -45,7 +45,7 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | .zcode-plugin/plugin.json | 原生公共插件元信息 |
 | link.mjs | 源码开发工具：稳定公共入口和业务端 Node 包链接；正式安装、技能与诊断不依赖它 |
 | skills/ | setup / configuration / debug，paths.md 统一位置与数据归属 |
-| rpc-broker.mjs | 单一 Host 桥、RPC 编号与 v4 握手身份映射、手机虚拟桥与本地客户端分流；最后使用者退出后释放物理桥并消费退役通知 |
+| rpc-broker.mjs | 单一 Host 桥、RPC 编号与 v4 握手身份映射、手机虚拟桥与本地客户端分流；最后使用者退出后释放物理桥并消费退役通知，并向网关报告是否仍持有桥 |
 | rpc-diagnostics.mjs | RPC 失败诊断白名单、跨网关／调用方诊断 ID、受控帧元数据；不记录正文、凭据或会话标识 |
 | gateway-client.mjs | 插件默认 connectHost/probeHost，本地配置与鉴权、RPC call／listen 附着、原事件参数与释放语义及明确失败；保留网关诊断和客户端失败阶段 |
 | source-server-client.mjs | Linux Source Server 的显式同机连接；使用宿主自有鉴权和分帧，复用公共 ChannelClient，不经桌面网关 |
@@ -108,3 +108,4 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | docs/pkg01-client-contract-evidence.json | PKG-01 红绿与全量回归的脱敏验证证据；完整日志在忽略的 .scratch/ |
 | docs/pkg05-gateway-stable-runtime-evidence.json | PKG-05 稳定运行时的红绿、回退与全量回归脱敏证据；完整日志在忽略的 .scratch/ |
 | docs/gateway-relay-internal-evidence.json | 本地 RPC 闪断修复的契约红绿、全量回归与隔离宿主端测脱敏证据；完整日志在忽略的 .scratch/ |
+| docs/terminal-owner-bridge-evidence.json | 议题 #255 终端归属与在用桥不同步的线上取证、契约红绿与矩阵对照脱敏证据；完整日志在忽略的 .scratch/ |
