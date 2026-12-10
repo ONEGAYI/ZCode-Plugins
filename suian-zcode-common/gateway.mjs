@@ -256,6 +256,10 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
       }
       // 3.14.4 已鉴权状态下 WRONG_PARAM 非致命，INTERNAL 等待重新配对但不重做鉴权。
       if (message?.type === 'error' && !(connection.authenticated && message.code === 'WRONG_PARAM')) {
+        // V2 下已鉴权、没有手机配对也没有本地客户端时，不把 INTERNAL 转发给 Desktop：此时 Desktop 发往手机的 data 没有接收方（本地 RPC
+        // 的虚拟配对会让 Desktop 发这类 data），官方 fake-relay-v2 对这类 data 回 INTERNAL，转发它会让 Desktop 关闭连接重连（4.2.0 回环实测）。
+        // 这里只按状态处理，不认定该状态下的 INTERNAL 都无害；被忽略的 INTERNAL 不写日志。有本地客户端时沿用下方路径，V1 不在此列。
+        if (relayProtocolVersion === 2 && message.code === 'INTERNAL' && connection.authenticated && !connection.phonePaired && !connection.localClients.size) return;
         connection.authenticated = connection.authenticated && message.code === 'INTERNAL';
         connection.phonePaired = false;
         connection.terminalClientSessionId = undefined;

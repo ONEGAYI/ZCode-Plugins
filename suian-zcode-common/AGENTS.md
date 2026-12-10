@@ -9,6 +9,7 @@
 - 默认 relay 模式保留官方鉴权与手机共存；显式 local-only 模式仅处理回环 Desktop 的注册、就绪和心跳，不连接官方 relay、不使用传入的 pass_hash，也不宣称官方身份已验证。本地 RPC 仍要求当前用户 control_token；设备入口信任本机进程，拒绝浏览器 Origin。旧配置无 mode 时按 relay 兼容，不因网络失败自动切换。
 - V2 从手机 bootstrap/建桥请求识别 `terminalClientSessionId`，共享桥初次继承该身份；本地先接入时生成连接内的归属标识。本地客户端存在期间，手机 bootstrap、内部 bootstrap 与建桥映射到稳定的 Desktop 侧归属，防止 3.17.1 在手机页面重连时销毁在途 RPC。无人保桥时，真实手机 bootstrap 恢复页面身份换代，让 Desktop 释放旧页面终端资源；内部握手不主动换绑。不重放模型或改名调用。
 - 终端身份仅存于当前连接内存，不替代官方鉴权。真实失配、relay 错误或终端更换清除手机身份；存在本地客户端时保留 Desktop 侧归属，最后本地客户端退出且手机未配对时释放。`terminal_sid` 只识别 relay 终端更换，不能作为 `terminalClientSessionId` 使用；虚拟配对不恢复旧手机身份。
+- V2 下已鉴权、没有手机配对也没有本地客户端时，官方 relay 的 `INTERNAL` 不转发给 Desktop。依据只有回环对照：此时 Desktop 发往手机的 data 没有接收方（本地 RPC 的虚拟配对会让 Desktop 向手机发这类 data），官方 fake-relay-v2 对这类 data 回 `INTERNAL`，转发它会让 Desktop 关闭连接重连（4.2.0 实测）。这是按状态处理，不表示该状态下的 `INTERNAL` 都无害：线上应答的来源、同码的其它故障、与真实手机共存都没有验证，排障时不要把它当作已排除的原因；网关对被忽略的 `INTERNAL` 不写日志。真实手机失配后的晚到 data 同样适用，V1 路径不变。手机失配后晚到的手机请求仍照常把响应送回 relay；手机配对期间的 `INTERNAL` 与失配通知照旧处理。
 - relay 的 `relayProtocolVersion`／配置 `relay_protocol_version` 缺省为 1；3.16 显式选择 2，转发 Desktop 一次性 token 与 MID，不另占 terminal。V2 消息严格区分 server_ts／client_ts，使用 Unix 秒；将 auth_ack 转成配对通知时不得带 device_sid。3.16 local-only 自 LO-04 起进入产品 setup：LO-02 交付完全短路补丁（登录/HTTP 注册/取令牌短路 + 回环 WS，网关字节不改，[补丁证据](../suian-zcode-app-mcp/docs/local-only/02-patch-evidence.md)）；LO-03 升级补丁 v2 补齐无登录冷启动自动触发、重连恢复与 signed-out 事件隔离（[生命周期证据](../suian-zcode-app-mcp/docs/local-only/03-lifecycle-evidence.md)）；LO-04 把预检、准备与外部应用命令接入 setup 产品流程并在真实构建包上完成 lab 端到端验证（[setup 集成证据](../suian-zcode-app-mcp/docs/local-only/04-setup-integration-evidence.md)）。放行以补丁工具字节身份判定为准，不泛化支持其它 3.16 包；在线 relay 与用户日常安装验收仍为未验项，旧模式测试不构成 3.16 离线证据。
 - Windows 安装器按显式 ZcodeAppVersion 或宿主 ZCODE_APP_VERSION 自动选择协议与官方地址；没有新版本信息时保留已配置协议。升级时只迁移旧官方地址，自定义上游、端口、令牌和原环境备份保留；旧配置缺少协议字段按 V1 兼容，不能把无版本依据的默认值当作 3.16 就绪证据。
 - 公共远控模块使用调用方提供的授权。DPAPI 明文只在进程内，保存位置由调用方的 `dataDir` 决定；不回显或复制凭据到公共配置。
@@ -106,3 +107,4 @@ local-only 按随包档案自动路由，历史记录兼容与新增档案流程
 | docs/client-contract.md | PKG-01 公共加载契约：锚点事实、定位规则、失败分类、导出清单、release.json 与构建输入说明及业务迁移指引 |
 | docs/pkg01-client-contract-evidence.json | PKG-01 红绿与全量回归的脱敏验证证据；完整日志在忽略的 .scratch/ |
 | docs/pkg05-gateway-stable-runtime-evidence.json | PKG-05 稳定运行时的红绿、回退与全量回归脱敏证据；完整日志在忽略的 .scratch/ |
+| docs/gateway-relay-internal-evidence.json | 本地 RPC 闪断修复的契约红绿、全量回归与隔离宿主端测脱敏证据；完整日志在忽略的 .scratch/ |

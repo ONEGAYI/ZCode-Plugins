@@ -1,0 +1,338 @@
+{
+  "ticket": "网关本地 RPC 闪断修复（分支 fix/gateway-local-rpc-flap）",
+  "scope": "V2 下已鉴权、没有手机配对也没有本地客户端时，不再把官方 relay 的 INTERNAL 转发给 Desktop；隔离宿主 A/B/A 端测与审查修正",
+  "verifiedAt": "2026-12-10",
+  "candidate": {
+    "baseline": "dev@184c00e",
+    "branch": "fix/gateway-local-rpc-flap（独立 worktree，未推送）",
+    "gatewayBuilds": {
+      "unfixed": "0.12.0 线上部署构建 4b2e507a（只读运行）",
+      "fixed": "端测时的修复后源码 构建 7cdaa75d"
+    }
+  },
+  "tdd": {
+    "red": "新增用例在未修复的网关上运行：回归用例失败，断言“无手机配对时 INTERNAL 只是等待重新配对，不得转发给 Desktop 触发重连”，Desktop 连接 readyState 3 !== 1（2 项中 1 项失败，EXIT=1）",
+    "redNote": "另一项是保护性用例（V2 手机上线后，Desktop 发往手机的 data 照常经网关转发），在未修复代码上同样通过，用来拦住面过宽的修法",
+    "green": "gateway-rpc.test.mjs 中按名称筛选的相关用例 17 项通过（EXIT=0）；全文件随后在完整测试中通过",
+    "redLog": ".scratch/logs/tdd-red-2.log（不入库）",
+    "greenLog": ".scratch/logs/tdd-green-3.log（不入库）",
+    "rejectedCandidates": [
+      "拦下无手机配对时 Desktop 发往手机的 data：面过宽，手机刚失配后晚到的 bootstrap 响应无法送回 relay（waiting-stale-bootstrap 失败）",
+      "只以“已鉴权且无手机配对”为条件：跳过了本地客户端仍在场时的既有路径（“已鉴权 relay 的 INTERNAL 不截断正在执行的本地 RPC”失败），于是加上“也没有本地客户端”"
+    ]
+  },
+  "regression": {
+    "suite": "node --test tests/*.test.mjs",
+    "tests": 518,
+    "pass": 518,
+    "fail": 0,
+    "exitCode": 0,
+    "durationMs": 344895,
+    "afterDocChanges": "CHANGELOG 与 debug 技能更新后单跑 tests/release-build.test.mjs：8 项通过（EXIT=0）",
+    "log": ".scratch/logs/common-full-3.log（不入库）"
+  },
+  "review": {
+    "what": "双轴审查（规范、规格）后的修正：修复限定 V2、提前返回移入 error 分支；回归用例改为等虚拟配对结束后由测试触发 relay 应答，不再依赖固定延时；新增 V1 保护性用例；更正文档与证据的表述",
+    "red": "V1 保护性用例在审查前的网关上失败（V1 下的 INTERNAL 也被忽略，Desktop 不关闭）：3 项中 1 项失败，EXIT=1。把 gateway.mjs 临时换回基点后，重写后的回归用例以同一条断言失败、V1 用例通过，说明回归用例仍有检出力",
+    "green": "网关修正后 3 项全部通过（EXIT=0）",
+    "scope": "只跑了启动真实网关的四个测试文件（gateway-rpc、gateway、gateway-local、terminal-gateway）：92 项通过（EXIT=0）；完整测试没有重跑",
+    "logs": [
+      ".scratch/logs/review-red.log（不入库）",
+      ".scratch/logs/review-red-base.log（不入库）",
+      ".scratch/logs/review-green.log（不入库）",
+      ".scratch/logs/review-gateway-tests.log（不入库）"
+    ],
+    "afterE2E": "端测在构建 7cdaa75d 上进行；其后网关源码把提前返回移入 error 分支并限定 V2，在 V2 下与端测时的行为等价，由契约测试覆盖，没有重跑端测；PR 首审后又只改了这段逻辑的注释"
+  },
+  "prReview": {
+    "round": "PR 首审（review 6273289709，head 2b40c7cc）：规格轴 1 项 P3，规范轴无问题",
+    "finding": "不要把隔离夹具的应答写成线上契约：行为约定把 INTERNAL 定性为“不代表链路故障”，而线上应答的来源没有直接采集，网关对被忽略的 INTERNAL 又不写错误日志",
+    "fix": "去掉一般性结论，写明依据只有回环对照；线上来源、同码的其它故障、与真实手机共存保留为未验证，并写明被忽略的 INTERNAL 不写日志。只改文档与注释：去掉注释行后 gateway.mjs 与修正前逐字一致"
+  },
+  "behaviorNotes": [
+    "修复只作用于 V2：V1 下该状态的 INTERNAL 仍照旧处理，有保护性用例",
+    "真实手机失配后，Desktop 发往手机的晚到 data 得到的 INTERNAL 同样不再转发；这一点只有条件层面的契约覆盖，没有真实手机验证",
+    "被忽略的 INTERNAL 不写入错误日志，也不再走原路径的清理：此时没有本地客户端，挂起的 bootstrap 请求改为等 Desktop 应答或 5 秒超时，不再被提前拒绝；其余状态更新在该状态下本就不改变任何值"
+  ],
+  "isolatedHost": {
+    "desktop": "ZCode 4.2.0.11320 补丁副本（local-only v3），独立的 lab 根与用户目录，远控传输层为真实代码",
+    "relay": "回环中继夹具：按 V2 契约回应鉴权与配对查询（始终 waiting）；对没有接收方的 data 延迟 60 或 150ms 回 error INTERNAL（依据官方源码快照 packages/shared/test/fixtures/fake-relay-v2.ts）",
+    "logs": ".scratch/lab/logs（不入库）：逐组探针结果、中继与网关错误日志、Desktop 传输层状态迁移的精简记录；含本机信息的注册表快照与 Desktop 宿主日志已删除",
+    "probe": "源码版公共客户端 connectHost 附着后立即关闭；默认 30ms 后再调用一次；hold 表示第一次调用附着后保持的时长；全程约每 60ms 采样一次网关 /health",
+    "order": "A 未修复 → B 修复后 → A′ 切回未修复；同一 Desktop 副本全程运行，切换网关后由 Desktop 自行重连",
+    "fields": "每组的中继计数、网关错误日志与 Desktop 传输层状态都按该组探针的运行时间窗统计；gatewayErrorLog 中 upstreamError 为上游 relay 错误，desktopClosedWithoutCode 为 Desktop 不带状态码关闭连接（1005）",
+    "registry": "副本改写了 5 个协议与右键菜单值（目录与盘符右键菜单的图标和命令、zcode 协议打开命令）；按人工确认的名单写回后，再次快照与事前快照比对零差异"
+  },
+  "totals": {
+    "unfixed": {
+      "iterations": 17,
+      "flaps": 17,
+      "firstCallOk": 17,
+      "secondCallOk": 11
+    },
+    "fixed": {
+      "iterations": 40,
+      "flaps": 0,
+      "firstCallOk": 40,
+      "secondCallOk": 40
+    }
+  },
+  "runs": [
+    {
+      "phase": "A",
+      "gateway": "未修复",
+      "relayDelayMs": 150,
+      "gapMs": 30,
+      "holdMs": 0,
+      "iterations": 3,
+      "firstCallOk": 3,
+      "secondCallOk": 3,
+      "secondCallFailures": [],
+      "flaps": 3,
+      "offlineMsUpperBound": {
+        "min": 62,
+        "max": 1241
+      },
+      "relayDataFromDesktop": 11,
+      "relayInternalReplies": 5,
+      "gatewayErrorLog": {
+        "upstreamError": 5,
+        "desktopClosedWithoutCode": 3,
+        "other": 0
+      },
+      "desktopTransport": {
+        "paired": 6,
+        "waitingTerminal": 9,
+        "reconnecting": 3
+      }
+    },
+    {
+      "phase": "A",
+      "gateway": "未修复",
+      "relayDelayMs": 60,
+      "gapMs": 30,
+      "holdMs": 0,
+      "iterations": 5,
+      "firstCallOk": 5,
+      "secondCallOk": 5,
+      "secondCallFailures": [],
+      "flaps": 5,
+      "offlineMsUpperBound": {
+        "min": 251,
+        "max": 1481
+      },
+      "relayDataFromDesktop": 20,
+      "relayInternalReplies": 20,
+      "gatewayErrorLog": {
+        "upstreamError": 10,
+        "desktopClosedWithoutCode": 5,
+        "other": 0
+      },
+      "desktopTransport": {
+        "paired": 10,
+        "waitingTerminal": 15,
+        "reconnecting": 5
+      }
+    },
+    {
+      "phase": "A",
+      "gateway": "未修复",
+      "relayDelayMs": 60,
+      "gapMs": 100,
+      "holdMs": 0,
+      "iterations": 3,
+      "firstCallOk": 3,
+      "secondCallOk": 0,
+      "secondCallFailures": [
+        "gateway_desktop_offline（health）"
+      ],
+      "flaps": 3,
+      "offlineMsUpperBound": {
+        "min": 63,
+        "max": 248
+      },
+      "relayDataFromDesktop": 6,
+      "relayInternalReplies": 6,
+      "gatewayErrorLog": {
+        "upstreamError": 6,
+        "desktopClosedWithoutCode": 3,
+        "other": 0
+      },
+      "desktopTransport": {
+        "paired": 3,
+        "waitingTerminal": 6,
+        "reconnecting": 3
+      }
+    },
+    {
+      "phase": "B",
+      "gateway": "修复后",
+      "relayDelayMs": 60,
+      "gapMs": 30,
+      "holdMs": 0,
+      "iterations": 20,
+      "firstCallOk": 20,
+      "secondCallOk": 20,
+      "secondCallFailures": [],
+      "flaps": 0,
+      "offlineMsUpperBound": null,
+      "relayDataFromDesktop": 80,
+      "relayInternalReplies": 80,
+      "gatewayErrorLog": {
+        "upstreamError": 0,
+        "desktopClosedWithoutCode": 0,
+        "other": 0
+      },
+      "desktopTransport": {
+        "paired": 40,
+        "waitingTerminal": 40,
+        "reconnecting": 0
+      }
+    },
+    {
+      "phase": "B",
+      "gateway": "修复后",
+      "relayDelayMs": 60,
+      "gapMs": 100,
+      "holdMs": 0,
+      "iterations": 10,
+      "firstCallOk": 10,
+      "secondCallOk": 10,
+      "secondCallFailures": [],
+      "flaps": 0,
+      "offlineMsUpperBound": null,
+      "relayDataFromDesktop": 40,
+      "relayInternalReplies": 40,
+      "gatewayErrorLog": {
+        "upstreamError": 0,
+        "desktopClosedWithoutCode": 0,
+        "other": 0
+      },
+      "desktopTransport": {
+        "paired": 20,
+        "waitingTerminal": 20,
+        "reconnecting": 0
+      }
+    },
+    {
+      "phase": "B",
+      "gateway": "修复后",
+      "relayDelayMs": 150,
+      "gapMs": 30,
+      "holdMs": 0,
+      "iterations": 5,
+      "firstCallOk": 5,
+      "secondCallOk": 5,
+      "secondCallFailures": [],
+      "flaps": 0,
+      "offlineMsUpperBound": null,
+      "relayDataFromDesktop": 20,
+      "relayInternalReplies": 20,
+      "gatewayErrorLog": {
+        "upstreamError": 0,
+        "desktopClosedWithoutCode": 0,
+        "other": 0
+      },
+      "desktopTransport": {
+        "paired": 10,
+        "waitingTerminal": 10,
+        "reconnecting": 0
+      }
+    },
+    {
+      "phase": "B",
+      "gateway": "修复后",
+      "relayDelayMs": 60,
+      "gapMs": 30,
+      "holdMs": 400,
+      "iterations": 5,
+      "firstCallOk": 5,
+      "secondCallOk": 5,
+      "secondCallFailures": [],
+      "flaps": 0,
+      "offlineMsUpperBound": null,
+      "relayDataFromDesktop": 20,
+      "relayInternalReplies": 20,
+      "gatewayErrorLog": {
+        "upstreamError": 0,
+        "desktopClosedWithoutCode": 0,
+        "other": 0
+      },
+      "desktopTransport": {
+        "paired": 10,
+        "waitingTerminal": 10,
+        "reconnecting": 0
+      }
+    },
+    {
+      "phase": "A′（切回复核）",
+      "gateway": "未修复",
+      "relayDelayMs": 60,
+      "gapMs": 30,
+      "holdMs": 0,
+      "iterations": 3,
+      "firstCallOk": 3,
+      "secondCallOk": 3,
+      "secondCallFailures": [],
+      "flaps": 3,
+      "offlineMsUpperBound": {
+        "min": 63,
+        "max": 1063
+      },
+      "relayDataFromDesktop": 12,
+      "relayInternalReplies": 10,
+      "gatewayErrorLog": {
+        "upstreamError": 5,
+        "desktopClosedWithoutCode": 3,
+        "other": 0
+      },
+      "desktopTransport": {
+        "paired": 6,
+        "waitingTerminal": 9,
+        "reconnecting": 3
+      }
+    },
+    {
+      "phase": "A′（切回复核）",
+      "gateway": "未修复",
+      "relayDelayMs": 60,
+      "gapMs": 100,
+      "holdMs": 0,
+      "iterations": 3,
+      "firstCallOk": 3,
+      "secondCallOk": 0,
+      "secondCallFailures": [
+        "gateway_desktop_offline（health）"
+      ],
+      "flaps": 3,
+      "offlineMsUpperBound": {
+        "min": 684,
+        "max": 1424
+      },
+      "relayDataFromDesktop": 6,
+      "relayInternalReplies": 6,
+      "gatewayErrorLog": {
+        "upstreamError": 6,
+        "desktopClosedWithoutCode": 3,
+        "other": 0
+      },
+      "desktopTransport": {
+        "paired": 3,
+        "waitingTerminal": 6,
+        "reconnecting": 3
+      }
+    }
+  ],
+  "desktopTransportLog": {
+    "unfixed": "每轮调用后出现 paired → waiting_terminal → connecting → authenticating → waiting_terminal，即 Desktop 掉线后重连",
+    "fixed": "每轮只有 paired → waiting_terminal → paired → waiting_terminal，没有 connecting"
+  },
+  "notCovered": [
+    "真实官方 relay 的应答没有直接采集：线上 error 的具体代码因网关日志脱敏未读到；“没有接收方时回 INTERNAL”依据官方源码快照自带的 fake-relay-v2，回环夹具按它模拟。",
+    "V1 路径没有改动，也没有验证 V1 下是否存在同类闪断。",
+    "同码的其它故障没有排除：线上在该状态下 relay 回 INTERNAL 的其它来源未知；被忽略的 INTERNAL 不写日志，排障时看不到这类记录。",
+    "与真实手机配对共存只有契约测试覆盖，隔离宿主没有真实手机。",
+    "探针只做附着与关闭，没有跑命名插件的完整流程；附着路径相同，差别只在附着之后的业务 RPC。",
+    "修复只在独立工作树，日常网关仍是未修复的 0.12.0 部署构建；按发布与 setup 激活流程上线后才生效。"
+  ]
+}
