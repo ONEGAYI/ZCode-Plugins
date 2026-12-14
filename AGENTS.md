@@ -58,7 +58,7 @@ ZCode-Plugins/
 │   │                       # 公共薄适配与锚点解析、源码/发布双模式布局、安装共享实现、发布目录构建
 │   └── docs/notes/         # 研究与验证笔记（脱敏后入库；桌面截图等敏感物料不入库）
 │
-├── suian-zcode-app-mcp/    # ZCode 会话 MCP（检索、聊天历史、原 Host 改名/创建/发信/压缩/置顶与 stdio 接入）
+├── suian-zcode-app-mcp/    # ZCode 会话 MCP（检索、聊天历史、原 Host 创建/发信/压缩与 stdio 接入；改名、置顶、归档仅 3.18 前宿主公布）
 │   ├── .zcode-plugin/      # 原生插件元信息
 │   ├── .mcp.json           # 原生 stdio 注册，配置指向外置 dataPath（发布版清单指向 dist 入口）
 │   ├── hooks/              # 同步工件初始化、提交摘要与 Stop 快照

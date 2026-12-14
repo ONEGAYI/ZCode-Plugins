@@ -2,6 +2,8 @@
 
 十个写工具通过公共远控客户端附着原 ZCode Desktop Host。任务操作调用 `zcode-task`，`send_message`、`reset_cron_tools_visibility` 与 `compact_session` 通过 `zcode-agent` 的 v4 命令分别提交消息、定时任务唤醒消息和上下文压缩请求，`set_cron_paused_and_resumed` 经 `zcode-agent` 桥通道直达定时任务服务；不启动独立 CLI app-server、不直接写会话数据库。读取与分页仍按 [读取契约](./readonly-tools.md)。
 
+宿主 3.18 起 ZCode 内置 `RenameSession`、`SetSessionArchived` 与 `SetSessionPinned`，`rename_session`、`archive_session`、`restore_session`、`pin_session`、`unpin_session` 在这类宿主上不再公布（判定随服务启动做一次；低于 3.18 或无法识别应用版本的客户端清单不变）。下文改名、归档与置顶三节保留为更低宿主的契约，对照与源码依据见[原生会话工具对照](./native-session-tools-parity.md)。两处行为差异：原生归档不检查会话是否仍在运行，没有 `force` 许可；原生工具要求目标会话属于调用者绑定的本机 Host，写调用需要审批，子代理中不可用。
+
 ## 连接与授权
 
 写工具通过公共网关调用已开启远控的 Desktop。按目录附着时，目标必须已在所连窗口打开；`start_session` 显式项目模式可以由原 Host 定位未打开的项目。默认 connectHost 不新建官方 terminal；旧网关缺少 RPC 时明确要求重载，不回退直连。写调用允许并发，各自建立独立网关连接（网关为每个本地连接维护独立 RPC ID 空间，共享同一 Host 桥）；仅额度重置在同一 MCP 进程内保持单飞，确认流程期间的并发重置返回 remote_busy（跨进程并发重置无互斥，避免双烧卡依赖每次调用的用户确认）。读取可继续。本地工作区分流已有隔离验证，真实手机验收以当前证据为准。
@@ -43,7 +45,7 @@ node "{{plugin_root}}/cli.mjs" --save-authorization
 
 控制**已有原生工作树会话**时，优先只传 `session_id`，让插件按索引定位原项目。若显式传 `workspace_path`，填写读取结果的 `host_workspace_path`，而非工作树的执行目录。`start_session` 仍按原有项目或目录模式新建普通会话；原生工作树聊天从 ZCode 桌面入口创建。
 
-`rename_session`：必填 `session_id`、非空 `title`。可选 `workspace_path`、`workspace_key`；路径省略时从本机历史定位，同 ID 存在多个索引工作区时用 key 消歧。调用方只在用户明确要求改名时使用；不要为了派发、角色标记或回信检索重命名父会话，回信以 `creator`/`deliverer` 会话 ID 定位。
+`rename_session`（仅更低宿主公布，见文首）：必填 `session_id`、非空 `title`。可选 `workspace_path`、`workspace_key`；路径省略时从本机历史定位，同 ID 存在多个索引工作区时用 key 消歧。调用方只在用户明确要求改名时使用；不要为了派发、角色标记或回信检索重命名父会话，回信以 `creator`/`deliverer` 会话 ID 定位。
 
 ```json
 {"name":"rename_session","arguments":{"session_id":"sess_example","title":"新的名称"}}
@@ -100,7 +102,7 @@ MCP 开始执行后，工具等待 Host 接受提交的 ACK 即返回并释放�
 
 发信不改变目标会话的权限模式：恢复链路不携带 `mode`，权限保持会话现状；消息也不携带模型选择覆盖。
 
-所有工具拒绝未知参数和空白标题/信息。MCP 注解中三个读取工具（含 list_pinned_sessions）保持 `readOnlyHint:true`；十个写工具为 false，创建、发信、唤醒消息和压缩请求不是幂等操作，置顶与取消置顶、定时任务启停声明幂等。
+所有工具拒绝未知参数和空白标题/信息。MCP 注解中三个读取工具（含 list_pinned_sessions）保持 `readOnlyHint:true`；十个写工具为 false（宿主 3.18 起只公布其中五个），创建、发信、唤醒消息和压缩请求不是幂等操作，置顶与取消置顶、定时任务启停声明幂等。
 
 ## 定时任务工具面唤醒
 
@@ -156,7 +158,7 @@ compact 尚在排队时，guide 仍可能先被当前轮消费；未消费而改
 
 ## 归档与复原
 
-`archive_session`、`restore_session` 的目标参数同改名。归档的 `force` 默认 false。
+`archive_session`、`restore_session` 仅在更低宿主公布（见文首），目标参数同改名。归档的 `force` 默认 false。
 
 ```json
 {"name":"archive_session","arguments":{"session_id":"sess_example"}}
@@ -173,7 +175,7 @@ compact 尚在排队时，guide 仍可能先被当前轮消费；未消费而改
 
 ## 置顶管理
 
-`pin_session`、`unpin_session` 的目标参数同改名；`list_pinned_sessions` 只读本机索引，不连接网关。
+`pin_session`、`unpin_session` 同样仅在更低宿主公布；`list_pinned_sessions` 各版本都公布，只读本机索引，不连接网关。
 
 ```json
 {"name":"pin_session","arguments":{"session_id":"sess_example"}}

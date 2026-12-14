@@ -2,7 +2,7 @@
 
 目标：做独立的 MCP 服务，让 ZCode 与外部 Agent 查询会话，并逐步沿官方授权原 Host 链路增加控制能力。公共层提供协议、授权与通知模块；suian-zcode-title（会话自动命名）使用它完成命名业务。
 
-当前状态：公开十九个基础工具，宿主索引含 projects 表（3.16+）时另公布只读的 list_projects（共二十个），另有仅工件面板可见的 PR/议题状态查询与本机文件定位（get_pr_statuses、reveal_artifact，UI 启用后 visibility=app）。list_sessions、read_session、get_current_session、list_pinned_sessions、list_projects 与 list_crons 保持本机 SQLite 只读连接；会话控制、定时任务启停、定时任务工具面唤醒与 GLM 工具通过公共网关 connectHost 调用原 Host，不新增官方 terminal。工件列表、非会话详情与 set_artifacts 操作插件自有 SQLite，不依赖网关；会话工件详情每次查询原 Host 实时状态。契约见 docs/readonly-tools.md、docs/write-tools.md、docs/glm-balance-design.md 与 docs/artifact-zone-spec.md。
+当前状态：公开十九个基础工具，宿主 3.18 起其中改名、归档复原与置顶五个让位原生会话工具不再公布（余十四个；见 [原生会话工具对照](docs/native-session-tools-parity.md)），宿主索引含 projects 表（3.16+）时另公布只读的 list_projects，另有仅工件面板可见的 PR/议题状态查询与本机文件定位（get_pr_statuses、reveal_artifact，UI 启用后 visibility=app）。list_sessions、read_session、get_current_session、list_pinned_sessions、list_projects 与 list_crons 保持本机 SQLite 只读连接；会话控制、定时任务启停、定时任务工具面唤醒与 GLM 工具通过公共网关 connectHost 调用原 Host，不新增官方 terminal。工件列表、非会话详情与 set_artifacts 操作插件自有 SQLite，不依赖网关；会话工件详情每次查询原 Host 实时状态。契约见 docs/readonly-tools.md、docs/write-tools.md、docs/glm-balance-design.md 与 docs/artifact-zone-spec.md。
 
 ## 守则（沿自研究期，开发期继续适用）
 
@@ -15,7 +15,7 @@
 
 ## 边界与维护
 
-- 三个会话读取工具与 list_pinned_sessions、list_crons 只查本机持久化数据，不连接远控。十个写工具按需连接原 Host，不创建 CLI app-server；按目录附着需要目标工作区已在所连窗口打开，`start_session` 显式项目模式可由原 Host 定位未打开的本地项目。置顶写走 zcode-task setTaskPinned 并从本地索引读回确认，与归档状态正交；定时任务启停走 zcode-agent setAutomationEnabled，官方 void 且零行更新静默，写后必须同 scope listAutomations 读回确认，未找到或状态不符按结构化错误返回；定时任务工具面唤醒向来源会话投递 queue 自发消息并要求收到回执后立即结束本轮。
+- 三个会话读取工具与 list_pinned_sessions、list_crons 只查本机持久化数据，不连接远控。十个写工具按需连接原 Host（宿主 3.18 起改名、归档复原与置顶五个不再公布），不创建 CLI app-server；按目录附着需要目标工作区已在所连窗口打开，`start_session` 显式项目模式可由原 Host 定位未打开的本地项目。置顶写走 zcode-task setTaskPinned 并从本地索引读回确认，与归档状态正交；定时任务启停走 zcode-agent setAutomationEnabled，官方 void 且零行更新静默，写后必须同 scope listAutomations 读回确认，未找到或状态不符按结构化错误返回；定时任务工具面唤醒向来源会话投递 queue 自发消息并要求收到回执后立即结束本轮。
 - 两个 GLM 工具也连接原 Host。重置每次必须真实用户明确许可和客户端 form elicitation，不接受 Agent 自填 confirmed；不自动重试消耗。只读查询不发卡、不消耗、不标记历史已读。
 - 创建和发信不接受来源 ID 参数；服务读取本次 MCP 请求的 session_id，缺失时按 trace_id 与工具名从本地 tool_usage 唯一定位，在 created-by-other-session 注入 creator、在 delivered-by-other-session 注入 deliverer。冲突或歧义降级为 warnings，notice 标注可能来源并继续执行；完全未知或损坏时在写入前报错。不猜界面选中项或最近会话。客户端元数据不等于身份认证或用户授权。ACK 仅表示提交；读取回复使用 read_session，超时或部分失败不自动重试写操作。
 - 原 Host 调用统一走公共网关；缺少 RPC 时明确要求升级，不回退官方直连。隔离测试与真实手机验收分别记录，paired 不代表手机身份；手机使用远端工作区时本地调用让位。
@@ -45,8 +45,8 @@
 | .zcode-plugin/plugin.json / .mcp.json | 原生元信息与 stdio 注册；参数 --config 指向外置配置（发布版清单指向 dist 入口，模板变量语义不变） |
 | build-release.mjs | 发布目录构建（PKG-03）：esbuild 多入口 bundle（SDK/zod 内联）、ui/skills/许可组装、release.json 与构建输入记录；强制 common 输入仅薄定位器 |
 | skills/ | setup / configuration / sessions / automations / artifacts / glm / debug，paths.md 统一路径与配置说明 |
-| server.mjs | MCP 工具注册、参数校验与结构化响应 |
-| tool-result.mjs | 关键状态简报与完整结构化结果；完整数据是否同时写入 content 按宿主应用版本决定（ZCode 3.19 起与版本未知写入，更早的版本保持纯摘要；面板专用工具始终纯摘要），createToolResult 按版本绑定；保留公共层分层诊断，stderr 仅写时间、工具名和安全诊断，不写参数或异常正文 |
+| server.mjs | MCP 工具注册、参数校验与结构化响应；宿主 3.18 起改名、归档复原与置顶五个工具让位原生会话工具（判定随服务启动做一次，应用版本无法识别时不生效） |
+| tool-result.mjs | 关键状态简报与完整结构化结果；完整数据是否同时写入 content 按宿主应用版本决定（ZCode 3.19 起与版本未知写入，更早的版本保持纯摘要；面板专用工具始终纯摘要），createToolResult 按版本绑定；hostVersionAtLeast 提供宿主主次版本门槛，无法识别的版本为假、兜底方向由调用方决定；保留公共层分层诊断，stderr 仅写时间、工具名和安全诊断，不写参数或异常正文 |
 | caller.mjs | 每次请求的发起会话定位：MCP 元数据优先，trace_id 与工具名只读匹配本地调用记录 |
 | artifacts.mjs | 插件 SQLite 的当前状态、CAS、服务记录时间、双向创建关系、不可变快照和幂等分叉初始化；每次读取工件登记与 session_title；可选 artifact_status 表保存 PR/MR/议题成功快照，按来源附加 github_status 或 gitlab_status，不写回登记、revision 或历史快照；可选 notify 钩子在工件实际写入事务 COMMIT 后触发变更信号 |
 | artifact-host.mjs | 只读宿主消息的原始 Stop 断点与隐藏 forkOrigin，不用时间或父最新状态猜测 |
