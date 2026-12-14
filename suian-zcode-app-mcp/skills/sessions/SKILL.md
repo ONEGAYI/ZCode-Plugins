@@ -12,7 +12,7 @@ description: 通过 ZCode 会话 MCP 检索历史、改名、创建、发信、�
 - 查询与自省：[读取契约](../../docs/readonly-tools.md)说明双库字段来源、持久化分支、过滤及分页。
 - 创建与控制：[写入契约](../../docs/write-tools.md)说明正文文件、模型、权限继承、标题锁定、来源识别与回执；压缩队列、归档和置顶各有独立章节。
 
-宿主 3.18 起 ZCode 内置同等的原生会话工具，本服务不再公布改名、置顶与归档复原五个工具，这些请求直接用原生入口（对照与依据见[原生会话工具对照](../../docs/native-session-tools-parity.md)）：改名用 `RenameSession`，归档与复原用 `SetSessionArchived`（`archived` 为 true 或 false），置顶与取消置顶用 `SetSessionPinned`（`pinned` 为 true 或 false）。原生归档不检查会话是否仍在运行，也不要求确认，本插件原有的活跃确认在这些宿主上不再提供。归档前可按用户授权用 `ListSessions` 返回的 status 做参考核对，但它只是摘要，不等同于原有的活跃确认。原生会话控制在子代理中不可用。更低宿主，以及取不到应用版本的客户端（非 Desktop 客户端、未注入 `ZCODE_APP_VERSION`），仍公布下表中的对应工具。
+宿主 3.18 起 ZCode 为这些操作提供了原生入口，本服务不再公布改名、置顶与归档复原五个工具，这些请求直接用原生入口（对照与依据见[原生会话工具对照](../../docs/native-session-tools-parity.md)）：改名用 `RenameSession`，归档与复原用 `SetSessionArchived`（`archived` 为 true 或 false），置顶与取消置顶用 `SetSessionPinned`（`pinned` 为 true 或 false）。原生归档不检查会话是否仍在运行，没有针对活跃会话的额外确认（原生写工具仍走正常审批），本插件原有的活跃确认在这些宿主上不再提供。归档前可按用户授权用 `ListSessions` 返回的 status 做参考核对，但它只是摘要，不等同于原有的活跃确认。原生会话控制在子代理中不可用。更低宿主，以及取不到应用版本的客户端（非 Desktop 客户端、未注入 `ZCODE_APP_VERSION`），仍公布下表中的对应工具。
 
 list_sessions/read_session/get_current_session/list_pinned_sessions 只读本机 SQLite，其余会话工具按需经公共网关调用原 Host，不直接写会话数据库。读取持久化历史，不代表实时流式快照；按返回游标继续分页，远端历史或不存在会话明确报错。不把 getTaskSnapshot 当作无副作用查询。
 

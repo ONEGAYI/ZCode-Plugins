@@ -18,7 +18,7 @@
 | `rename_session` | `RenameSession` | 已达到 | 不做双库标题复核 |
 | `pin_session`、`unpin_session` | `SetSessionPinned` | 已达到 | 无 |
 | `restore_session` | `SetSessionArchived`（`archived` 为 false） | 已达到 | 无 |
-| `archive_session` | `SetSessionArchived`（`archived` 为 true） | 部分 | 没有活跃检查与确认，仍在运行的会话同样被归档 |
+| `archive_session` | `SetSessionArchived`（`archived` 为 true） | 部分 | 没有活跃检查，也没有针对活跃会话的额外确认，仍在运行的会话同样被归档 |
 | `list_sessions` | `ListSessions` | 部分 | 只按标题搜，不能按目录、ID 或未归类筛选；按更新时间排序，不置顶优先 |
 | `list_pinned_sessions` | `ListSessions` | 部分 | 返回带 `pinned` 字段，没有筛选参数 |
 | `read_session` | `ReadSession` 的 messages 视图 | 部分 | 只有 `id/role/text`，无附件信息；从旧到新正向翻页 |
@@ -38,7 +38,7 @@
 
 - `server.mjs` 注册工具前调用 `hostVersionAtLeast(config.zcodeAppVersion, NATIVE_SESSION_TOOLS_SINCE)`（门槛 `[3, 18]`），为真时不注册 `rename_session`、`archive_session`、`restore_session`、`pin_session`、`unpin_session`。控制器实现与结果简报保留，供更低宿主使用；`list_pinned_sessions` 与其余工具不变。
 - 版本取 Desktop 注入 CLI 运行环境的 `ZCODE_APP_VERSION`（[desktopRuntimeEnv.ts:618](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/desktop/src/main/desktopRuntimeEnv.ts#L618)），MCP 子进程继承。只认点分数字，主次版本按数值比较；无法识别（非 Desktop 客户端、未注入、带预发布后缀）时不让位，清单保持不变。完整文本策略的兜底方向相反：无法识别的版本按达到门槛处理，照常写入。两者共同点是取不到版本时宁可多给。两个判定在 `tool-result.mjs` 共用同一解析。
-- 归档是有意取消一项保护，不是等价去重（已核实源码）：原生归档直接写入，不检查也不中断执行（[app-control/index.ts:230-245](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/services/src/app-control/index.ts#L230-L245)），本插件 `archive_session` 的两次活跃检查、`confirmation_required` 与 `force` 许可在宿主 3.18 起不再出现，原生没有同等能力。改名是等价让位，差异只在原生经 `mutateTask({kind:"rename"})`（[execution.ts:532-553](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/services/src/app-control/execution.ts#L532-L553)），不做双库标题复核，`title_store_diverged` 告警随之消失。
+- 归档是有意取消一项保护，不是等价去重（已核实源码）：原生归档不检查会话是否仍在运行，也不中断执行，没有针对活跃会话的额外确认，原生写工具仍走正常审批（[app-control/index.ts:230-245](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/services/src/app-control/index.ts#L230-L245)），本插件 `archive_session` 的两次活跃检查、`confirmation_required` 与 `force` 许可在宿主 3.18 起不再出现，原生没有同等能力。改名是等价让位，差异只在原生经 `mutateTask({kind:"rename"})`（[execution.ts:532-553](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/services/src/app-control/execution.ts#L532-L553)），不做双库标题复核，`title_store_diverged` 告警随之消失。
 - 子代理内没有替代入口：原生会话控制拒绝子代理作用域（[session-control/index.ts:168-175](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/apps/zcode-cli/packages/core/src/tool/session-control/index.ts#L168-L175)），而本插件的工具对子代理可见。Desktop 4.2.1 的子代理会话里，让位前的 0.12.0 这五个工具出现在工具清单中（评审时的观察，可调用性未实测）。让位后子代理内做不了这五个动作。
 
 ## 定时任务启停为何保留

@@ -42,7 +42,7 @@ export async function createMcpServer(config, { controller, prStatus, reveal } =
     try { return reader.projectsSupported(); }
     catch (error) { console.error(`[suian-zcode-app-mcp] projects 能力探测失败，按旧宿主降级：${error.message}`); return false; }
   })();
-  // 宿主内置同等的原生会话工具时（见 NATIVE_SESSION_TOOLS_SINCE），对应的改名、置顶与归档复原
+  // 宿主内置对应入口时（见 NATIVE_SESSION_TOOLS_SINCE），对应的改名、置顶与归档复原
   // 不再公布，模型改用原生入口；更低宿主与无法识别版本的客户端（非 Desktop 客户端、未注入）
   // 照常公布。控制器实现保留，判定随服务启动做一次。
   const hostHasNativeSessionTools = hostVersionAtLeast(config.zcodeAppVersion, NATIVE_SESSION_TOOLS_SINCE);
