@@ -12,7 +12,8 @@ ZCode 3.18 起内置了同等的原生会话工具，插件在这类宿主上不
 
 - ZCode 3.18 内置 `RenameSession`、`SetSessionArchived` 与 `SetSessionPinned`，3.18.0 起清单未变。宿主 3.18 及以上时，本插件的 `rename_session`、`archive_session`、`restore_session`、`pin_session`、`unpin_session` 不再公布，模型改用原生入口；`list_pinned_sessions` 与其余工具不变。
 - 低于 3.18 的宿主，以及取不到应用版本的客户端（非 Desktop 客户端、未注入 `ZCODE_APP_VERSION`），工具清单不变。判定在服务启动时做一次，主次版本按数值比较。
-- 行为差异：原生归档不检查会话是否仍在运行，`archive_session` 的活跃确认与强制归档许可不再生效；原生改名不做双库标题复核；原生工具的写调用需要审批，并且在子代理中不可用，让位后子代理内做不了这五个动作。
+- 归档是有意取消一项保护，不是等价替换：宿主 3.18 起归档由 ZCode 原生的 `SetSessionArchived` 直接写入，不检查会话是否仍在运行，也不要求确认，仍在运行的会话同样会被归档；`archive_session` 的活跃确认与强制归档许可不再提供，原生没有同等能力。
+- 其它行为差异：原生改名不做双库标题复核；原生工具的写调用需要审批，并且在子代理中不可用，让位后子代理内做不了这五个动作。
 - 定时任务启停不在让位范围：原生 `CronPauseSelf` 只能在任务自己触发的执行轮内暂停该任务，不能恢复，`set_cron_paused_and_resumed` 保留。
 - setup 与 debug 技能原先让 Agent 按“基础十九个”核对工具数，会把 3.18 起的正常让位判成安装不完整；预期值现按宿主版本与索引能力分档，写在 debug 的验证步骤里。
 - 对照与源码依据见 [原生会话工具对照](docs/native-session-tools-parity.md)。

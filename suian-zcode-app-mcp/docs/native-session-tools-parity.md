@@ -1,6 +1,6 @@
 # 原生会话工具对照：ZCode 3.18 起与本插件的覆盖关系
 
-**ZCode 3.18 起原生已有 12 个会话控制工具，本插件 20 个工具中 5 个被完全覆盖、7 个部分覆盖、8 个没有对应**。被完全覆盖的改名、置顶与归档复原已按宿主版本让位；定时任务启停因原生只能自暂停、不能恢复而保留。
+**ZCode 3.18 起原生已有 12 个会话控制工具，本插件 20 个工具中 4 个被完全覆盖、8 个部分覆盖、8 个没有对应**。改名、置顶与归档复原已按宿主版本让位，其中归档是有意取消活跃保护的行为变更；定时任务启停因原生只能自暂停、不能恢复而保留。
 
 2026-12-14。依据有两条：运行中宿主（Desktop 4.2.1）在人工轮会话里暴露的原生工具 schema，以及官方 [4.2.0 源码提交 `82a618d4`](https://github.com/zai-org/ZCode/commit/82a618d43999f50b22115cfba5d602ec2c6b9e8b) 的工具定义与 Host 端实现。下文行号均指向 4.2.0 源码；“已核实”指对照源码行或宿主工具面，推断与待验证单独标出。
 
@@ -17,7 +17,8 @@
 | --- | --- | --- | --- |
 | `rename_session` | `RenameSession` | 已达到 | 不做双库标题复核 |
 | `pin_session`、`unpin_session` | `SetSessionPinned` | 已达到 | 无 |
-| `archive_session`、`restore_session` | `SetSessionArchived` | 已达到 | 无活跃保护，不检查也不中断执行 |
+| `restore_session` | `SetSessionArchived`（`archived` 为 false） | 已达到 | 无 |
+| `archive_session` | `SetSessionArchived`（`archived` 为 true） | 部分 | 没有活跃检查与确认，仍在运行的会话同样被归档 |
 | `list_sessions` | `ListSessions` | 部分 | 只按标题搜，不能按目录、ID 或未归类筛选；按更新时间排序，不置顶优先 |
 | `list_pinned_sessions` | `ListSessions` | 部分 | 返回带 `pinned` 字段，没有筛选参数 |
 | `read_session` | `ReadSession` 的 messages 视图 | 部分 | 只有 `id/role/text`，无附件信息；从旧到新正向翻页 |
@@ -27,7 +28,7 @@
 | `list_crons` | `CronList` | 部分 | 只列当前工作区 |
 | `compact_session`、`get_current_session`、`set_cron_paused_and_resumed`、`reset_cron_tools_visibility`、`get_artifacts`、`set_artifacts`、`get_glm_balance`、`reset_glm_quota` | 无 | 未达到 | 12 个意图中不含 |
 
-“已达到”指原生有工具能完成同一动作，本插件只剩附加保护或便利；“部分”指原生能完成核心动作，但缺关键参数、模式或范围。
+“已达到”指原生有工具能完成同一动作，且不丢原有的保护；“部分”指原生能完成核心动作，但缺关键参数、模式、范围或保护。
 
 依据：`ListSessions` 的过滤与排序见 [discovery.ts:254-306](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/services/src/app-control/discovery.ts#L254-L306)，摘要字段见 [results.ts:11-20](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/session-control/src/contract/results.ts#L11-L20)；`ReadSession` 的正向分页见 [app-control/index.ts:188-226](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/services/src/app-control/index.ts#L188-L226)，消息字段见 [contract/common.ts:299-303](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/session-control/src/contract/common.ts#L299-L303)；`ListProjects` 的结果见 [contract/app.ts:118-121](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/session-control/src/contract/app.ts#L118-L121)；`CreateSession` 固定 build 见 [execution.ts:385-394](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/services/src/app-control/execution.ts#L385-L394)，权限模式只对扩展开放见 [contract/app.ts:62-81](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/session-control/src/contract/app.ts#L62-L81)；`SendToSession` 固定排队见 [execution.ts:485-490](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/services/src/app-control/execution.ts#L485-L490)，guide 不在本批参数见 [zcode-app-control-design.md:594](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/docs/architecture/zcode-app-control-design.md#L594)；`CronList` 只列当前工作区见 [cron.ts:121-129](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/apps/zcode-cli/packages/core/src/tool/handlers/cron.ts#L121-L129)。
 
@@ -37,7 +38,7 @@
 
 - `server.mjs` 注册工具前调用 `hostVersionAtLeast(config.zcodeAppVersion, NATIVE_SESSION_TOOLS_SINCE)`（门槛 `[3, 18]`），为真时不注册 `rename_session`、`archive_session`、`restore_session`、`pin_session`、`unpin_session`。控制器实现与结果简报保留，供更低宿主使用；`list_pinned_sessions` 与其余工具不变。
 - 版本取 Desktop 注入 CLI 运行环境的 `ZCODE_APP_VERSION`（[desktopRuntimeEnv.ts:618](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/desktop/src/main/desktopRuntimeEnv.ts#L618)），MCP 子进程继承。只认点分数字，主次版本按数值比较；无法识别（非 Desktop 客户端、未注入、带预发布后缀）时不让位，清单保持不变。完整文本策略的兜底方向相反：无法识别的版本按达到门槛处理，照常写入。两者共同点是取不到版本时宁可多给。两个判定在 `tool-result.mjs` 共用同一解析。
-- 行为差异（已核实源码）：原生归档直接写入，不检查也不中断执行（[app-control/index.ts:230-245](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/services/src/app-control/index.ts#L230-L245)），本插件 `archive_session` 的活跃检查、`confirmation_required` 与 `force` 许可在这类宿主上不再出现。原生改名经 `mutateTask({kind:"rename"})`（[execution.ts:532-553](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/services/src/app-control/execution.ts#L532-L553)），不做双库标题复核，`title_store_diverged` 告警随之消失。
+- 归档是有意取消一项保护，不是等价去重（已核实源码）：原生归档直接写入，不检查也不中断执行（[app-control/index.ts:230-245](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/services/src/app-control/index.ts#L230-L245)），本插件 `archive_session` 的两次活跃检查、`confirmation_required` 与 `force` 许可在宿主 3.18 起不再出现，原生没有同等能力。改名是等价让位，差异只在原生经 `mutateTask({kind:"rename"})`（[execution.ts:532-553](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/packages/services/src/app-control/execution.ts#L532-L553)），不做双库标题复核，`title_store_diverged` 告警随之消失。
 - 子代理内没有替代入口：原生会话控制拒绝子代理作用域（[session-control/index.ts:168-175](https://github.com/zai-org/ZCode/blob/82a618d43999f50b22115cfba5d602ec2c6b9e8b/apps/zcode-cli/packages/core/src/tool/session-control/index.ts#L168-L175)），而本插件的工具对子代理可见。Desktop 4.2.1 的子代理会话里，让位前的 0.12.0 这五个工具出现在工具清单中（评审时的观察，可调用性未实测）。让位后子代理内做不了这五个动作。
 
 ## 定时任务启停为何保留

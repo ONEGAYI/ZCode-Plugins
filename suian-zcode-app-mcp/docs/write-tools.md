@@ -2,7 +2,7 @@
 
 十个写工具通过公共远控客户端附着原 ZCode Desktop Host。任务操作调用 `zcode-task`，`send_message`、`reset_cron_tools_visibility` 与 `compact_session` 通过 `zcode-agent` 的 v4 命令分别提交消息、定时任务唤醒消息和上下文压缩请求，`set_cron_paused_and_resumed` 经 `zcode-agent` 桥通道直达定时任务服务；不启动独立 CLI app-server、不直接写会话数据库。读取与分页仍按 [读取契约](./readonly-tools.md)。
 
-宿主 3.18 起 ZCode 内置 `RenameSession`、`SetSessionArchived` 与 `SetSessionPinned`，`rename_session`、`archive_session`、`restore_session`、`pin_session`、`unpin_session` 在这类宿主上不再公布（判定随服务启动做一次；低于 3.18 或无法识别应用版本的客户端清单不变）。下文改名、归档与置顶三节保留为更低宿主的契约，对照与源码依据见[原生会话工具对照](./native-session-tools-parity.md)。两处行为差异：原生归档不检查会话是否仍在运行，没有 `force` 许可；原生工具要求目标会话属于调用者绑定的本机 Host，写调用需要审批，子代理中不可用。
+宿主 3.18 起 ZCode 内置 `RenameSession`、`SetSessionArchived` 与 `SetSessionPinned`，`rename_session`、`archive_session`、`restore_session`、`pin_session`、`unpin_session` 在这类宿主上不再公布（判定随服务启动做一次；低于 3.18 或无法识别应用版本的客户端清单不变）。下文改名、归档与置顶三节保留为更低宿主的契约，对照与源码依据见[原生会话工具对照](./native-session-tools-parity.md)。其中归档是有意取消一项保护，不是等价去重：原生 `SetSessionArchived` 不检查会话是否仍在运行，没有确认步骤，也没有 `force` 许可，`archive_session` 的活跃确认在宿主 3.18 起不再提供，原生没有同等能力。另有使用上的差异：原生工具要求目标会话属于调用者绑定的本机 Host，写调用需要审批，子代理中不可用。
 
 ## 连接与授权
 
@@ -158,7 +158,7 @@ compact 尚在排队时，guide 仍可能先被当前轮消费；未消费而改
 
 ## 归档与复原
 
-`archive_session`、`restore_session` 仅在更低宿主公布（见文首），目标参数同改名。归档的 `force` 默认 false。
+`archive_session`、`restore_session` 仅在更低宿主公布（见文首），目标参数同改名。归档的 `force` 默认 false。宿主 3.18 起这一节的活跃检查、确认与写前复读都不再执行：归档由原生 `SetSessionArchived` 直接写入，仍在运行的会话同样会被归档。
 
 ```json
 {"name":"archive_session","arguments":{"session_id":"sess_example"}}

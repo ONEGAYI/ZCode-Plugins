@@ -13,7 +13,8 @@ const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint
 // 上游 ZCodeTaskMode 六档中的五档 canonical 值（autoEdit 是 build 的旧别名，映射后不单独暴露）
 const PERMISSION_MODES = new Set(['build', 'plan', 'edit', 'auto', 'yolo']);
 const normalizeWorkspace = path => win32.normalize(path).replaceAll('\\', '/').replace(/\/$/, '').toLowerCase();
-// 原生 RenameSession、SetSessionPinned 与 SetSessionArchived 自宿主 3.18 起内置，清单未变
+// 原生 RenameSession、SetSessionPinned 与 SetSessionArchived 自宿主 3.18 起内置，清单未变。
+// 其中归档是有意让出 archive_session 的活跃确认：原生不检查会话是否仍在运行。
 const NATIVE_SESSION_TOOLS_SINCE = [3, 18];
 
 async function messageInput(args) {

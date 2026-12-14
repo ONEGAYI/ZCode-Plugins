@@ -1,6 +1,6 @@
 # suian-zcode-app-mcp
 
-给 Agent 一组管理 ZCode 会话和工件的工具：找回聊天、跨会话传递信息、维护交付引用，也能查询 GLM 套餐额度。ZCode 3.18 起的更名、归档与置顶交给应用原生的会话工具，插件不再重复提供。
+给 Agent 一组管理 ZCode 会话和工件的工具：找回聊天、跨会话传递信息、维护交付引用，也能查询 GLM 套餐额度。ZCode 3.18 起的更名、归档与置顶交给应用原生的会话工具，归档前的运行中检查随之取消。
 
 功能变化见[更新记录](./CHANGELOG.md)。
 
@@ -117,7 +117,7 @@ https://github.com/ONEGAYI/ZCode-Plugins.git
 | `start_session` | 在已打开的项目中新建会话，可选名称和模型，并交代开局任务 |
 | `send_message` | 给指定会话发送信息，包括刚创建的会话 |
 | `compact_session` | 请求压缩指定会话上下文；运行中排队，回执仅表示受理 |
-| `archive_session` | 归档会话；如果仍有工作在进行，先取得用户的强制归档许可；ZCode 3.18 起改用原生 `SetSessionArchived` |
+| `archive_session` | 归档会话；如果仍有工作在进行，先取得用户的强制归档许可；ZCode 3.18 起改用原生 `SetSessionArchived`，不再做这道检查 |
 | `restore_session` | 将归档会话恢复到列表；ZCode 3.18 起改用原生 `SetSessionArchived` |
 | `pin_session` | 置顶会话；只改变列表展示归属，与归档状态互不影响；ZCode 3.18 起改用原生 `SetSessionPinned` |
 | `unpin_session` | 取消置顶会话；ZCode 3.18 起改用原生 `SetSessionPinned` |
