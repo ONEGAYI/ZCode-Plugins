@@ -2,13 +2,13 @@
 
 本文件记录 suian-zcode-app-mcp 的用户可感知变化，版本独立于 common 和自动命名插件。
 
-## [Unreleased]
+## [0.13.0] - 2026-12-15
 
-ZCode 3.18 起为改名、置顶、归档与复原提供了原生入口，插件在这类宿主上不再公布对应工具。
+ZCode 3.18 起为改名、置顶、归档与复原提供了原生入口，插件在这类宿主上不再公布对应工具，模型改用原生入口；更低版本宿主的工具清单不变。
 
 ### 变更
 
-**改名、置顶与归档复原让位原生会话工具**
+**改名、置顶与归档复原让位原生会话工具（[#262](https://github.com/ONEGAYI/ZCode-Plugins/pull/262)）**
 
 - ZCode 3.18 内置 `RenameSession`、`SetSessionArchived` 与 `SetSessionPinned`，3.18.0 起清单未变。宿主 3.18 及以上时，本插件的 `rename_session`、`archive_session`、`restore_session`、`pin_session`、`unpin_session` 不再公布，模型改用原生入口；`list_pinned_sessions` 与其余工具不变。
 - 低于 3.18 的宿主，以及取不到应用版本的客户端（非 Desktop 客户端、未注入 `ZCODE_APP_VERSION`），工具清单不变。判定在服务启动时做一次，主次版本按数值比较。
@@ -466,6 +466,7 @@ ZCode 3.18 起为改名、置顶、归档与复原提供了原生入口，插件
 较早版本链接保留对应源码提交；采用 Release 分发后的新版本链接指向实际发布标签。
 
 <!-- 变更链接 -->
+[0.13.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.01...plugins-2026.12.15
 [0.12.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.26...plugins-2026.12.01
 [0.11.9]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.11.1...plugins-2026.11.26
 [0.11.8]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.11...plugins-2026.11.11.1
