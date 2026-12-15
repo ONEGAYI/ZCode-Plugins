@@ -8,8 +8,8 @@
       "source": {
         "source": "url",
         "type": "zip",
-        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.12.10/suian-zcode-common-0.12.1.zip",
-        "sha256": "fa3199aad17ca883c15f4bc25819e4c0d3a188d57ab27d5ce885967f6ad805a3",
+        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.12.15/suian-zcode-common-0.12.2.zip",
+        "sha256": "5419222ccfbb6b641aff0eba0ba3b216cdaaec2bbb8e133d7dcb0626e478344a",
         "stripRoot": false
       },
       "description": "ZCode 插件共用的网关、监听、官方 V4 协议、通知、初始化与依赖完整性检查能力"
@@ -37,8 +37,8 @@
       "source": {
         "source": "url",
         "type": "zip",
-        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.12.01/suian-zcode-app-mcp-0.12.0.zip",
-        "sha256": "a81460c236e8b58b69960e4fc2f112cf8fada07a564ce7e537a5c65652144f97",
+        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.12.15/suian-zcode-app-mcp-0.13.0.zip",
+        "sha256": "c70200845919892f88bb8044e032297a38b3d40c7a348ea9047b824c7e3fe4fe",
         "stripRoot": false
       },
       "description": "会话检索、历史读取、原 Host 操作与 GLM 额度 MCP",
