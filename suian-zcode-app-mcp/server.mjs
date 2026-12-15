@@ -4,7 +4,7 @@ import { createSessionReader } from './sessions.mjs';
 import { createSessionController } from './control.mjs';
 import { resolveCaller } from './caller.mjs';
 import { registerArtifactTools } from './artifact-tools.mjs';
-import { createToolResult, toolErrorData } from './tool-result.mjs';
+import { createToolResult, hostVersionAtLeast, toolErrorData } from './tool-result.mjs';
 import { readFile } from 'node:fs/promises';
 import { extname, isAbsolute, win32 } from 'node:path';
 import packageMetadata from './package.json' with { type: 'json' };
@@ -13,6 +13,9 @@ const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint
 // 上游 ZCodeTaskMode 六档中的五档 canonical 值（autoEdit 是 build 的旧别名，映射后不单独暴露）
 const PERMISSION_MODES = new Set(['build', 'plan', 'edit', 'auto', 'yolo']);
 const normalizeWorkspace = path => win32.normalize(path).replaceAll('\\', '/').replace(/\/$/, '').toLowerCase();
+// 原生 RenameSession、SetSessionPinned 与 SetSessionArchived 自宿主 3.18 起内置，清单未变。
+// 其中归档是有意让出 archive_session 的活跃确认：原生不检查会话是否仍在运行。
+const NATIVE_SESSION_TOOLS_SINCE = [3, 18];
 
 async function messageInput(args) {
   const { message_file, ...input } = args;
@@ -39,6 +42,10 @@ export async function createMcpServer(config, { controller, prStatus, reveal } =
     try { return reader.projectsSupported(); }
     catch (error) { console.error(`[suian-zcode-app-mcp] projects 能力探测失败，按旧宿主降级：${error.message}`); return false; }
   })();
+  // 宿主内置对应入口时（见 NATIVE_SESSION_TOOLS_SINCE），对应的改名、置顶与归档复原
+  // 不再公布，模型改用原生入口；更低宿主与无法识别版本的客户端（非 Desktop 客户端、未注入）
+  // 照常公布。控制器实现保留，判定随服务启动做一次。
+  const hostHasNativeSessionTools = hostVersionAtLeast(config.zcodeAppVersion, NATIVE_SESSION_TOOLS_SINCE);
   const respond = (name, run) => async (args, extra) => {
     try { return toolResult(name, await run(args, extra)); }
     catch (error) { return { ...toolResult(name, toolErrorData(name, error)), isError: true }; }
@@ -98,12 +105,14 @@ export async function createMcpServer(config, { controller, prStatus, reveal } =
   const oneMessage = args => (args.message === undefined) !== (args.message_file === undefined);
   const messageSchemaMeta = { oneOf: [{ required: ['message'] }, { required: ['message_file'] }] };
   const target = { session_id: nonempty, workspace_path: nonempty.optional().describe('原 Host 归属目录。工作树会话请省略本参数让服务定位，或传读取结果的 host_workspace_path。'), workspace_key: nonempty.optional() };
-  server.registerTool('rename_session', {
-    title: '重命名 ZCode 会话',
-    description: '仅按用户明确要求改名并读回确认；不为派发、角色标记或回信改父会话名称，回信用 creator/deliverer ID。目标工作区须已在网关连接的 Desktop 打开；省略 workspace_path 从本机历史定位。',
-    inputSchema: z.object({ ...target, title: nonempty }).strict(),
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
-  }, respond('rename_session', args => controller.renameSession(args)));
+  if (!hostHasNativeSessionTools) {
+    server.registerTool('rename_session', {
+      title: '重命名 ZCode 会话',
+      description: '仅按用户明确要求改名并读回确认；不为派发、角色标记或回信改父会话名称，回信用 creator/deliverer ID。目标工作区须已在网关连接的 Desktop 打开；省略 workspace_path 从本机历史定位。',
+      inputSchema: z.object({ ...target, title: nonempty }).strict(),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    }, respond('rename_session', args => controller.renameSession(args)));
+  }
   const startSessionFields = { title: nonempty.optional(), lock_title: z.boolean().default(false), ...messageFields,
     additional_directories: z.array(nonempty.refine(isAbsolute, '必须是绝对目录路径')).optional()
       .describe('3.16 附加执行目录。workspace_path 目录模式下，省略且沿用原项目时继承发起会话目录范围；project_id 项目模式不继承，须显式传入。空数组表示不带附加目录；新增目录须有用户授权，不以项目全部目录替代会话冻结范围。'),
@@ -213,30 +222,32 @@ export async function createMcpServer(config, { controller, prStatus, reveal } =
     inputSchema: z.object(target).strict(),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
   }, respond('compact_session', args => controller.compactSession(args)));
-  server.registerTool('archive_session', {
-    title: '归档 ZCode 会话',
-    description: '从原 Host 快照检查活跃状态，归档只隐藏会话，不停止后台工作。活跃时默认返回 confirmation_required，不归档；须向用户说明原因并取得明确许可后才传 force=true，不自行推断授权。状态不可核实时仍报错。复原用 restore_session。',
-    inputSchema: z.object({ ...target, force: z.boolean().default(false) }).strict(),
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
-  }, respond('archive_session', args => controller.archiveSession(args)));
-  server.registerTool('restore_session', {
-    title: '复原归档的 ZCode 会话',
-    description: '通过原 Host 取消归档并读回确认；不发信、不启动任务。使用实际 session_id。',
-    inputSchema: z.object(target).strict(),
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
-  }, respond('restore_session', args => controller.restoreSession(args)));
-  server.registerTool('pin_session', {
-    title: '置顶 ZCode 会话',
-    description: '通过原 Host 置顶并从本机索引确认；不改变运行、历史或归档状态。省略 workspace_path 从本机历史定位；目标工作区须在网关连接的 Desktop 打开。列表用 list_pinned_sessions。',
-    inputSchema: z.object(target).strict(),
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
-  }, respond('pin_session', args => controller.pinSession(args)));
-  server.registerTool('unpin_session', {
-    title: '取消置顶 ZCode 会话',
-    description: '通过原 Host 取消置顶并从本机索引确认，不改变归档状态。省略 workspace_path 从本机历史定位；目标工作区须在网关连接的 Desktop 打开。列表用 list_pinned_sessions。',
-    inputSchema: z.object(target).strict(),
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
-  }, respond('unpin_session', args => controller.unpinSession(args)));
+  if (!hostHasNativeSessionTools) {
+    server.registerTool('archive_session', {
+      title: '归档 ZCode 会话',
+      description: '从原 Host 快照检查活跃状态，归档只隐藏会话，不停止后台工作。活跃时默认返回 confirmation_required，不归档；须向用户说明原因并取得明确许可后才传 force=true，不自行推断授权。状态不可核实时仍报错。复原用 restore_session。',
+      inputSchema: z.object({ ...target, force: z.boolean().default(false) }).strict(),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    }, respond('archive_session', args => controller.archiveSession(args)));
+    server.registerTool('restore_session', {
+      title: '复原归档的 ZCode 会话',
+      description: '通过原 Host 取消归档并读回确认；不发信、不启动任务。使用实际 session_id。',
+      inputSchema: z.object(target).strict(),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    }, respond('restore_session', args => controller.restoreSession(args)));
+    server.registerTool('pin_session', {
+      title: '置顶 ZCode 会话',
+      description: '通过原 Host 置顶并从本机索引确认；不改变运行、历史或归档状态。省略 workspace_path 从本机历史定位；目标工作区须在网关连接的 Desktop 打开。列表用 list_pinned_sessions。',
+      inputSchema: z.object(target).strict(),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    }, respond('pin_session', args => controller.pinSession(args)));
+    server.registerTool('unpin_session', {
+      title: '取消置顶 ZCode 会话',
+      description: '通过原 Host 取消置顶并从本机索引确认，不改变归档状态。省略 workspace_path 从本机历史定位；目标工作区须在网关连接的 Desktop 打开。列表用 list_pinned_sessions。',
+      inputSchema: z.object(target).strict(),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    }, respond('unpin_session', args => controller.unpinSession(args)));
+  }
   server.registerTool('list_pinned_sessions', {
     title: '列出置顶的 ZCode 会话',
     description: '只读本机索引中的置顶会话，按更新时间降序；默认排除归档与删除项，include_archived 可含归档项。省略 workspace_path 查询所有工作区，按 next_offset 保持筛选条件续页。返回持久化状态，不要求 Desktop 在线。',

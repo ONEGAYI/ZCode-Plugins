@@ -129,7 +129,14 @@ test('compact_session 公布指定目标与受理语义，严格校验参数并�
   assert.equal(rejected.structuredContent.reason_code, 'compactOperationLock');
 });
 
-test('MCP 握手版本与插件元信息一致，公布十九个工具并保持查询只读', async t => {
+// 旧宿主样本（索引无 projects 表）下的全量工具与注册顺序；宿主索引含 projects 表时另公布 list_projects
+const ALL_TOOLS = ['list_sessions', 'read_session', 'get_current_session', 'rename_session', 'start_session', 'send_message',
+  'reset_cron_tools_visibility', 'compact_session', 'archive_session', 'restore_session', 'pin_session', 'unpin_session',
+  'list_pinned_sessions', 'list_crons', 'get_glm_balance', 'reset_glm_quota', 'set_cron_paused_and_resumed', 'get_artifacts', 'set_artifacts'];
+// 宿主 3.18 起内置 RenameSession、SetSessionPinned 与 SetSessionArchived，3.18.0 起清单未变
+const NATIVE_SESSION_TOOLS = ['rename_session', 'archive_session', 'restore_session', 'pin_session', 'unpin_session'];
+
+test('MCP 握手版本与插件元信息一致，按宿主版本公布工具并保持查询只读', async t => {
   const f = fixture(t);
   f.task({ id: 'sess_alpha', title: 'MCP 工具' });
   f.session({ id: 'sess_alpha', title: 'MCP 工具' });
@@ -147,7 +154,8 @@ test('MCP 握手版本与插件元信息一致，公布十九个工具并保持�
   assert.equal(lockMetadata.packages[''].version, packageMetadata.version);
   assert.equal(client.getServerVersion().version, packageMetadata.version);
   const listed = await client.listTools();
-  assert.deepEqual(listed.tools.map(tool => tool.name), ['list_sessions', 'read_session', 'get_current_session', 'rename_session', 'start_session', 'send_message', 'reset_cron_tools_visibility', 'compact_session', 'archive_session', 'restore_session', 'pin_session', 'unpin_session', 'list_pinned_sessions', 'list_crons', 'get_glm_balance', 'reset_glm_quota', 'set_cron_paused_and_resumed', 'get_artifacts', 'set_artifacts']);
+  // 旧宿主样本 3.18.2 已内置改名、置顶与归档工具，这五个不再公布
+  assert.deepEqual(listed.tools.map(tool => tool.name), ALL_TOOLS.filter(name => !NATIVE_SESSION_TOOLS.includes(name)));
   assert.match(listed.tools.find(tool => tool.name === 'start_session').description, /lock_title=false.*本地提示词.*true 阻止自动命名/);
   for (const tool of listed.tools) assert.equal(tool.annotations.readOnlyHint, ['list_sessions', 'read_session', 'get_current_session', 'list_pinned_sessions', 'list_crons', 'get_glm_balance'].includes(tool.name));
   assert.equal(listed.tools.find(tool => tool.name === 'reset_glm_quota').annotations.destructiveHint, true);
@@ -160,6 +168,35 @@ test('MCP 握手版本与插件元信息一致，公布十九个工具并保持�
   assert.equal(chat.structuredContent.messages[0].text, '实现只读工具');
   assert.match(chat.content[0]?.text ?? '', /1 条消息/);
   assert.ok(!chat.content[0].text.includes('实现只读工具'), '聊天正文只在 structuredContent 中保留');
+});
+
+test('宿主 3.18 起不再公布原生已覆盖的改名、置顶与归档复原工具，更低版本与无法识别的版本照常公布', async t => {
+  const { createMcpServer } = await import('../server.mjs');
+  const touched = [];
+  const controller = Object.fromEntries(['renameSession', 'archiveSession', 'restoreSession', 'pinSession', 'unpinSession']
+    .map(method => [method, async args => { touched.push(method); return args; }]));
+  const serve = async zcodeAppVersion => {
+    const server = await createMcpServer({ ...fixture(t), zcodeAppVersion }, { controller });
+    const client = new Client({ name: 'native-session-tools-contract', version: '1.0.0' });
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    t.after(async () => { await client.close(); await server.close(); });
+    await server.connect(st); await client.connect(ct);
+    return { client, tools: (await client.listTools()).tools.map(tool => tool.name) };
+  };
+  // 主次版本按数值比较：字符串比较会把 3.9 排到 3.18 之后
+  for (const zcodeAppVersion of ['0.18.0', '3.9.0', '3.17.2', '3.18.0-beta', undefined, '', 'unknown']) {
+    assert.deepEqual((await serve(zcodeAppVersion)).tools, ALL_TOOLS, String(zcodeAppVersion));
+  }
+  for (const zcodeAppVersion of ['3.18.0', '3.18.2', '3.19.1', '4.0.0.10870', '4.2.1', '5.0.0']) {
+    const { client, tools } = await serve(zcodeAppVersion);
+    assert.deepEqual(tools, ALL_TOOLS.filter(name => !NATIVE_SESSION_TOOLS.includes(name)), String(zcodeAppVersion));
+    // 未公布的工具不能经 MCP 调用，控制器不会被触达
+    for (const name of NATIVE_SESSION_TOOLS) {
+      const gone = await client.callTool({ name, arguments: { session_id: 'sess_target', title: '新标题', archived: true, pinned: true } });
+      assert.equal(gone.isError, true, `${zcodeAppVersion}: ${name}`);
+    }
+  }
+  assert.deepEqual(touched, []);
 });
 
 test('list_crons 公布只读注解与可选工作区过滤，strict 拒绝未知与非法输入', async t => {

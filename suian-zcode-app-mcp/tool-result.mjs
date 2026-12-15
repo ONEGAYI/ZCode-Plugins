@@ -58,13 +58,31 @@ function formatToolResult(name, data, fullText) {
 // （非 Desktop 客户端、未注入）同样写入：宁可重复一次，不让模型拿不到数据。
 // 版本解析与 common 的 supportsZcodeMcpApps（ui-capabilities.mjs）各自独立：那边未知版本不启用 UI，
 // 这里未知版本仍写入，兜底方向相反是有意为之。
-const FULL_TEXT_SINCE_MAJOR = 3, FULL_TEXT_SINCE_MINOR = 19;
-export function fullTextForHost(zcodeAppVersion) {
+const FULL_TEXT_SINCE = [3, 19];
+
+// 只认点分数字；带预发布后缀等写法按无法识别处理，不会回退成更早的版本
+function parseHostVersion(zcodeAppVersion) {
   const text = String(zcodeAppVersion ?? '').trim();
-  // 只认点分数字；带预发布后缀等写法按无法识别处理，不会回退成更早的版本
-  if (!/^\d+(\.\d+)*\.?$/.test(text)) return true;
+  if (!/^\d+(\.\d+)*\.?$/.test(text)) return null;
   const [major, minor = 0] = text.split('.').slice(0, 2).map(Number);
-  return major > FULL_TEXT_SINCE_MAJOR || (major === FULL_TEXT_SINCE_MAJOR && minor >= FULL_TEXT_SINCE_MINOR);
+  return [major, minor];
+}
+
+// 版本与门槛都写成 [主版本, 次版本]
+function versionAtLeast([major, minor], [sinceMajor, sinceMinor]) {
+  return major > sinceMajor || (major === sinceMajor && minor >= sinceMinor);
+}
+
+// 宿主应用版本是否不低于 [主版本, 次版本] 门槛。无法识别的版本一律为假，兜底方向由调用方决定：
+// fullTextForHost 因此照常写入文本，server.mjs 的原生工具让位因此不生效。
+export function hostVersionAtLeast(zcodeAppVersion, since) {
+  const version = parseHostVersion(zcodeAppVersion);
+  return version !== null && versionAtLeast(version, since);
+}
+
+export function fullTextForHost(zcodeAppVersion) {
+  const version = parseHostVersion(zcodeAppVersion);
+  return version === null || versionAtLeast(version, FULL_TEXT_SINCE);
 }
 
 // 按宿主版本绑定完整文本策略。appOnly 的结果只由面板读取结构化数据，任何版本都保持纯摘要。

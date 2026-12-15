@@ -2,6 +2,28 @@
 
 本文件记录 suian-zcode-app-mcp 的用户可感知变化，版本独立于 common 和自动命名插件。
 
+## [0.13.0] - 2026-12-15
+
+ZCode 3.18 起为改名、置顶、归档与复原提供了原生入口，插件在这类宿主上不再公布对应工具，模型改用原生入口；更低版本宿主的工具清单不变。
+
+### 变更
+
+**改名、置顶与归档复原让位原生会话工具（[#262](https://github.com/ONEGAYI/ZCode-Plugins/pull/262)）**
+
+- ZCode 3.18 内置 `RenameSession`、`SetSessionArchived` 与 `SetSessionPinned`，3.18.0 起清单未变。宿主 3.18 及以上时，本插件的 `rename_session`、`archive_session`、`restore_session`、`pin_session`、`unpin_session` 不再公布，模型改用原生入口；`list_pinned_sessions` 与其余工具不变。
+- 低于 3.18 的宿主，以及取不到应用版本的客户端（非 Desktop 客户端、未注入 `ZCODE_APP_VERSION`），工具清单不变。判定在服务启动时做一次，主次版本按数值比较。
+- 归档是有意取消一项保护，不是等价替换：宿主 3.18 起归档由 ZCode 原生的 `SetSessionArchived` 写入，不检查会话是否仍在运行，也没有针对活跃会话的额外确认，仍在运行的会话同样会被归档；`archive_session` 的活跃确认与强制归档许可不再提供，原生没有同等能力。原生写工具仍走正常审批。
+- 其它行为差异：原生改名不做双库标题复核；原生工具在子代理中不可用，让位后子代理内做不了这五个动作。
+- 定时任务启停不在让位范围：原生 `CronPauseSelf` 只能在任务自己触发的执行轮内暂停该任务，不能恢复，`set_cron_paused_and_resumed` 保留。
+- setup 与 debug 技能原先让 Agent 按“基础十九个”核对工具数，会把 3.18 起的正常让位判成安装不完整；预期值现按宿主版本与索引能力分档，写在 debug 的验证步骤里。
+- 对照与源码依据见 [原生会话工具对照](docs/native-session-tools-parity.md)。
+
+> **升级说明**：更新后需开启新的 MCP 会话，才会加载新版本的服务进程。
+
+> **验收范围**：版本矩阵与工具清单的契约测试已通过，含经真实 MCP 服务与解包后的发布产物确认被撤工具不再公布、不可调用。Desktop 4.2.1 上已核对原生工具面；3.18 至 4.2.0 之间的真实宿主、让位前工具在子代理内的可调用性尚未实测。
+
+> **发布验证**：在候选提交 `fdd31a2` 上根级发布工具契约测试 94 项、app-mcp 完整测试 256 项各运行一次，全部通过。插件 ZIP 与 Windows x64 四插件离线包已通过匿名下载核验，另用不带凭据的下载独立核对，摘要与发布记录一致。隔离数据根验收：发行包已从离线包安装，按宿主的方式注入 `ZCODE_PLUGIN_ROOT` 与 `ZCODE_PLUGIN_DATA`，经安装记录加载已安装的 common，启动已安装 0.13.0 的发行入口；stdio 握手返回 `0.13.0`，宿主版本为 4.2.1 时公布 14 个工具、不含被撤的五个，宿主版本为 3.17.2 与未注入时各公布 19 个、五个都在。隔离根没有任务索引库，`list_projects` 在三种情形下都不公布。这是无头验收，不是桌面窗口里的会话；未调用写工具。
+
 ## [0.12.0] - 2026-12-01
 
 工件面板可以显示 GitLab MR 的状态：通过本机 `glab` 查询，GitHub 的 PR 与议题继续使用 `gh`。
@@ -446,6 +468,7 @@
 较早版本链接保留对应源码提交；采用 Release 分发后的新版本链接指向实际发布标签。
 
 <!-- 变更链接 -->
+[0.13.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.01...plugins-2026.12.15
 [0.12.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.26...plugins-2026.12.01
 [0.11.9]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.11.1...plugins-2026.11.26
 [0.11.8]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.11.11...plugins-2026.11.11.1

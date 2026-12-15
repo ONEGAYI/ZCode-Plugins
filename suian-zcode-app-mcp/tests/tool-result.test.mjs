@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createToolResult, fullTextForHost, toolErrorData } from '../tool-result.mjs';
+import { createToolResult, fullTextForHost, hostVersionAtLeast, toolErrorData } from '../tool-result.mjs';
 
 // 旧宿主样本：3.14.3 至 3.18.2 会在 content 文本后自行追加 structuredContent，文本因此保持纯摘要
 const legacyHost = createToolResult({ zcodeAppVersion: '3.18.2' });
@@ -32,6 +32,18 @@ test('完整文本策略按宿主应用版本划分：3.19 起与无法识别的
     ['3.19.0-beta', true], ['3.19abc', true],
     [undefined, true], ['', true], ['unknown', true]
   ]) assert.equal(fullTextForHost(zcodeAppVersion), fullText, String(zcodeAppVersion));
+});
+
+test('宿主版本门槛按数值比较：达到门槛为真，无法识别的版本为假', () => {
+  for (const [zcodeAppVersion, atLeast] of [
+    ['3.18.0', true], ['3.18.2', true], ['3.19.0', true], ['4.2.1', true], ['5.0.0', true],
+    ['3.17.2', false], ['3.9.0', false], ['0.18.0', false],
+    // 只认点分数字：带预发布后缀等写法按无法识别处理，不会回退成更早的版本
+    ['3.18.0-beta', false], ['3.18abc', false], [undefined, false], ['', false], ['unknown', false]
+  ]) assert.equal(hostVersionAtLeast(zcodeAppVersion, [3, 18]), atLeast, String(zcodeAppVersion));
+  // 门槛由调用方给出：同一版本对 3.19 的门槛为假
+  assert.equal(hostVersionAtLeast('3.18.2', [3, 19]), false);
+  assert.equal(hostVersionAtLeast('3.19.0', [3, 19]), true);
 });
 
 test('完整正文在文本中恰好出现一次：3.18.2 不出现，3.19 的两个实际 build、其短版本号与 4.0.0 各一次', () => {
