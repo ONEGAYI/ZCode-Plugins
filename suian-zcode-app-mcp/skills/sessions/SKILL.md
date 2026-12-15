@@ -12,7 +12,9 @@ description: 通过 ZCode 会话 MCP 检索历史、改名、创建、发信、�
 - 查询与自省：[读取契约](../../docs/readonly-tools.md)说明双库字段来源、持久化分支、过滤及分页。
 - 创建与控制：[写入契约](../../docs/write-tools.md)说明正文文件、模型、权限继承、标题锁定、来源识别与回执；压缩队列、归档和置顶各有独立章节。
 
-十二个会话工具（宿主索引含 projects 表时另含只读的 list_projects，共十三个）中 list_sessions/read_session/get_current_session/list_pinned_sessions 只读本机 SQLite，其余按需经公共网关调用原 Host，不直接写会话数据库。读取持久化历史，不代表实时流式快照；按返回游标继续分页，远端历史或不存在会话明确报错。不把 getTaskSnapshot 当作无副作用查询。
+宿主 3.18 起 ZCode 为这些操作提供了原生入口，本服务不再公布改名、置顶与归档复原五个工具，这些请求直接用原生入口（对照与依据见[原生会话工具对照](../../docs/native-session-tools-parity.md)）：改名用 `RenameSession`，归档与复原用 `SetSessionArchived`（`archived` 为 true 或 false），置顶与取消置顶用 `SetSessionPinned`（`pinned` 为 true 或 false）。原生归档不检查会话是否仍在运行，没有针对活跃会话的额外确认（原生写工具仍走正常审批），本插件原有的活跃确认在这些宿主上不再提供。归档前可按用户授权用 `ListSessions` 返回的 status 做参考核对，但它只是摘要，不等同于原有的活跃确认。原生会话控制在子代理中不可用。更低宿主，以及取不到应用版本的客户端（非 Desktop 客户端、未注入 `ZCODE_APP_VERSION`），仍公布下表中的对应工具。
+
+list_sessions/read_session/get_current_session/list_pinned_sessions 只读本机 SQLite，其余会话工具按需经公共网关调用原 Host，不直接写会话数据库。读取持久化历史，不代表实时流式快照；按返回游标继续分页，远端历史或不存在会话明确报错。不把 getTaskSnapshot 当作无副作用查询。
 
 控制已有的原生工作树会话时优先只传 session_id；如果必须显式传 workspace_path，用查询结果的 host_workspace_path，而不是工作树执行目录。start_session 不创建原生工作树；先在 ZCode 桌面创建。
 
@@ -20,13 +22,13 @@ description: 通过 ZCode 会话 MCP 检索历史、改名、创建、发信、�
 
 | 工具 | 操作要点 |
 | --- | --- |
-| rename_session | 仅按用户要求改名，不为派发、角色标签或回信检索改名父会话 |
+| rename_session | 仅更低宿主公布：按用户要求改名，不为派发、角色标签或回信检索改名父会话 |
 | start_session | 开局消息必填；正常省略 permission_mode 继承父会话权限，明确指定才传模型/权限；title 不隐含锁定 |
 | send_message | session_id 是接收方；及时发信单独先调用，再等待或轮询，guide/queue 只改本次投递 |
 | compact_session | 回执后结束调用，压缩自身也不等待完成 |
-| archive_session | 活跃任务默认需要确认，说明影响并取得许可后才可 force:true |
-| restore_session | 取消归档，不发信或启动任务 |
-| pin_session / unpin_session | 仅按用户要求置顶或取消置顶；置顶与归档正交，不借置顶扩大操作范围 |
+| archive_session | 仅更低宿主公布：活跃任务默认需要确认，说明影响并取得许可后才可 force:true |
+| restore_session | 仅更低宿主公布：取消归档，不发信或启动任务 |
+| pin_session / unpin_session | 仅更低宿主公布：按用户要求置顶或取消置顶；置顶与归档正交，不借置顶扩大操作范围 |
 | list_pinned_sessions | 本机索引只读，默认不含归档项；分页与 list_sessions 同规则 |
 | get_current_session | 无参数回读自身会话的本机信息（ID、标题、权限模式、工作区）；未落库字段为空，识别失败按错误回报、候选仅作核证线索 |
 

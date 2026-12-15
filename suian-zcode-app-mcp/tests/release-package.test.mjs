@@ -106,9 +106,9 @@ test('清单注册指向 dist 入口且模板变量语义保持', async () => {
   }
 });
 
-async function spawnServer(t, { config, capabilities, clientName = 'zcode', clientVersion = '3.16.0' }) {
+async function spawnServer(t, { config, capabilities, clientName = 'zcode', clientVersion = '3.16.0', zcodeAppVersion = '3.16.0' }) {
   const transport = new StdioClientTransport({
-    command: process.execPath, args: [distCli, '--config', config], stderr: 'pipe', env: neutralEnv({ ZCODE_APP_VERSION: '3.16.0' }),
+    command: process.execPath, args: [distCli, '--config', config], stderr: 'pipe', env: neutralEnv({ ZCODE_APP_VERSION: zcodeAppVersion }),
   });
   let stderr = '';
   transport.stderr.on('data', chunk => { stderr += chunk; });
@@ -141,6 +141,13 @@ test('隔离环境无业务依赖时 MCP initialize 与工具列表正常，公�
   assert.match(sent.structuredContent.error, /公共网关尚未配置/);
   assert.ok(!sent.structuredContent.error.includes('anchor') && !stderr().includes('anchor_missing'), '公共定位不应失败');
   await client.close();
+  // 发布产物里的让位判定：宿主 3.18 起不公布原生已覆盖的改名、置顶与归档复原工具
+  const gated = await spawnServer(t, { config, zcodeAppVersion: '3.18.0' });
+  const gatedTools = (await gated.client.listTools()).tools.map(tool => tool.name);
+  assert.equal(gatedTools.length, 14, '宿主 3.18 起公布十四个工具');
+  for (const name of ['rename_session', 'pin_session']) assert.equal(gatedTools.includes(name), false, name);
+  assert.equal(gatedTools.includes('list_pinned_sessions'), true);
+  await gated.client.close();
   const [{ at, ...record }] = stderr().trim().split('\n').map(JSON.parse);
   assert.ok(Number.isFinite(Date.parse(at)));
   assert.deepEqual(record, { event: 'tool_error', tool: 'send_message', stage: 'config', reasonCode: 'gateway_not_configured' });

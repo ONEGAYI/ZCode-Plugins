@@ -184,13 +184,13 @@ probeHost（lab common 的 dist/client.mjs，传 gatewayConfigPath + workspacePa
 
 ## 7. MCP 检查（stdio 实连）
 
-以 MCP 客户端（`@modelcontextprotocol/sdk` 的 Client + StdioClientTransport）按 §2.3 的注册连 dist 入口。先核对工具清单（基础十九个；宿主索引含 projects 表时另见 `list_projects`，加工件面板两工具共面），再按需闭环：
+以 MCP 客户端（`@modelcontextprotocol/sdk` 的 Client + StdioClientTransport）按 §2.3 的注册连 dist 入口。先核对工具清单（宿主 3.18 以下为基础十九个，3.18 起为十四个；宿主索引含 projects 表时另见 `list_projects`，加工件面板两工具共面），再按需闭环：
 
 | 步骤 | 调用 | 预期回执要点 |
 | --- | --- | --- |
 | 创建 | `start_session`（workspace_path + title + lock_title + 受控 message） | `session_id` 返回、`delivery_status:"accepted"`（**ACK 语义**）；warning 含 `permission_not_inherited` 属预期（外部来源） |
 | 发信 | `send_message` | `delivery_status:"accepted"`；`admitted_delivery` 记录受理通道（queue/startNow） |
-| 改名 | `rename_session` | 回执 `title` 读回一致；`list_sessions` 标题同步 |
+| 改名 | `rename_session`（宿主 3.18 起本插件不再公布，此步只在更低宿主执行） | 回执 `title` 读回一致；`list_sessions` 标题同步 |
 | 读取 | `read_session` / `list_sessions` | 开局消息在持久化分支可见，正文带 `created-by-other-session`/`delivered-by-other-session` 注入标记 |
 | 断链恢复 | 杀网关 → 同 config 重启 → 再读再发 | 副本自动重连（秒级）；read/send 均再次成功 |
 

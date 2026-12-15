@@ -2,6 +2,26 @@
 
 本文件记录 suian-zcode-app-mcp 的用户可感知变化，版本独立于 common 和自动命名插件。
 
+## [Unreleased]
+
+ZCode 3.18 起为改名、置顶、归档与复原提供了原生入口，插件在这类宿主上不再公布对应工具。
+
+### 变更
+
+**改名、置顶与归档复原让位原生会话工具**
+
+- ZCode 3.18 内置 `RenameSession`、`SetSessionArchived` 与 `SetSessionPinned`，3.18.0 起清单未变。宿主 3.18 及以上时，本插件的 `rename_session`、`archive_session`、`restore_session`、`pin_session`、`unpin_session` 不再公布，模型改用原生入口；`list_pinned_sessions` 与其余工具不变。
+- 低于 3.18 的宿主，以及取不到应用版本的客户端（非 Desktop 客户端、未注入 `ZCODE_APP_VERSION`），工具清单不变。判定在服务启动时做一次，主次版本按数值比较。
+- 归档是有意取消一项保护，不是等价替换：宿主 3.18 起归档由 ZCode 原生的 `SetSessionArchived` 写入，不检查会话是否仍在运行，也没有针对活跃会话的额外确认，仍在运行的会话同样会被归档；`archive_session` 的活跃确认与强制归档许可不再提供，原生没有同等能力。原生写工具仍走正常审批。
+- 其它行为差异：原生改名不做双库标题复核；原生工具在子代理中不可用，让位后子代理内做不了这五个动作。
+- 定时任务启停不在让位范围：原生 `CronPauseSelf` 只能在任务自己触发的执行轮内暂停该任务，不能恢复，`set_cron_paused_and_resumed` 保留。
+- setup 与 debug 技能原先让 Agent 按“基础十九个”核对工具数，会把 3.18 起的正常让位判成安装不完整；预期值现按宿主版本与索引能力分档，写在 debug 的验证步骤里。
+- 对照与源码依据见 [原生会话工具对照](docs/native-session-tools-parity.md)。
+
+> **升级说明**：更新后需开启新的 MCP 会话，才会加载新版本的服务进程。
+
+> **验收范围**：版本矩阵与工具清单的契约测试已通过，含经真实 MCP 服务与解包后的发布产物确认被撤工具不再公布、不可调用。Desktop 4.2.1 上已核对原生工具面；3.18 至 4.2.0 之间的真实宿主、让位前工具在子代理内的可调用性尚未实测。
+
 ## [0.12.0] - 2026-12-01
 
 工件面板可以显示 GitLab MR 的状态：通过本机 `glab` 查询，GitHub 的 PR 与议题继续使用 `gh`。

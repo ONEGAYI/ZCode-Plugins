@@ -10,6 +10,10 @@ import { execFile } from 'node:child_process';
 import { writeFile } from 'node:fs/promises';
 import { fixture, testZcodePluginData } from './fixtures.mjs';
 
+// 手动接入的外部客户端没有 Desktop 注入的应用版本；宿主会话内跑测试时环境带着 ZCODE_APP_VERSION，
+// 不剔除会让公布的工具清单随运行环境变化
+const withoutHostVersion = env => Object.fromEntries(Object.entries(env).filter(([name]) => name !== 'ZCODE_APP_VERSION'));
+
 test('外置配置提供数据库路径，显式 CLI 参数仍优先，不写原生插件缓存',async t=>{
   const f=fixture(t),configFile=join(dirname(f.indexDbPath),'native-config.json');
   f.task({id:'sess_native_config',updated:1});
@@ -32,7 +36,7 @@ test('独立 stdio 进程完成握手、分页、消息读取与错误反馈，�
   const before = [digest(f.indexDbPath), digest(f.sessionDbPath)];
   const transport = new StdioClientTransport({ command: process.execPath,
     args: [fileURLToPath(new URL('../cli.mjs', import.meta.url)), '--index-db', f.indexDbPath, '--session-db', f.sessionDbPath, '--gateway-config', join(dirname(f.indexDbPath), 'missing-gateway.json')],
-    stderr: 'pipe', env: { ...process.env, ZCODE_PLUGIN_DATA: testZcodePluginData } });
+    stderr: 'pipe', env: { ...withoutHostVersion(process.env), ZCODE_PLUGIN_DATA: testZcodePluginData } });
   let stderr = '';
   transport.stderr.on('data', chunk => { stderr += chunk; });
   const client = new Client({ name: 'stdio-contract', version: '1.0.0' });
@@ -65,6 +69,26 @@ test('独立 stdio 进程完成握手、分页、消息读取与错误反馈，�
   assert.equal(stderr.trim().split('\n').length, 1);
   assert.equal(stderr.includes('sess_sender'), false);
   assert.equal(stderr.includes('hello'), false);
+});
+
+test('独立 stdio 进程按注入的应用版本决定是否公布原生已覆盖的会话工具', async t => {
+  const f = fixture(t);
+  f.task({ id: 'sess_alpha', updated: 10 });
+  for (const [zcodeAppVersion, total] of [[undefined, 19], ['3.17.2', 19], ['3.18.0', 14], ['4.2.1', 14]]) {
+    const transport = new StdioClientTransport({ command: process.execPath,
+      args: [fileURLToPath(new URL('../cli.mjs', import.meta.url)), '--index-db', f.indexDbPath, '--session-db', f.sessionDbPath, '--gateway-config', join(dirname(f.indexDbPath), 'missing-gateway.json')],
+      stderr: 'pipe', env: { ...withoutHostVersion(process.env), ZCODE_PLUGIN_DATA: testZcodePluginData, ...(zcodeAppVersion === undefined ? {} : { ZCODE_APP_VERSION: zcodeAppVersion }) } });
+    const client = new Client({ name: 'stdio-native-session-tools-contract', version: '1.0.0' });
+    t.after(() => client.close());
+    await client.connect(transport);
+    const tools = (await client.listTools()).tools.map(tool => tool.name);
+    const label = String(zcodeAppVersion);
+    assert.equal(tools.length, total, label);
+    assert.equal(tools.includes('pin_session'), total === 19, label);
+    assert.equal(tools.includes('rename_session'), total === 19, label);
+    assert.equal(tools.includes('list_pinned_sessions'), true, label);
+    await client.close();
+  }
 });
 
 test('授权配置入口从 stdin 保存当前用户 DPAPI 密文，不启动 MCP、不输出链接', { skip: process.platform !== 'win32' }, async t => {
