@@ -1,5 +1,26 @@
 # 更新日志
 
+## [0.12.3] - 2026-12-29
+
+local-only 新增 Windows x64 ZCode `4.2.3.14219` 适配，并更正了跨版本残留时补丁命令的拒绝原因。新包在隔离宿主通过了无登录本地链路、网关重启恢复、stdio 只读查询和关闭模式对照。
+
+### 新增
+
+**Windows 4.2.3.14219 适配（[#265](https://github.com/ONEGAYI/ZCode-Plugins/pull/265)）**
+
+- setup 按 exe 完整版本和原版 `app.asar` 摘要自动选档，十三份旧档案保持可用。
+- 本包的 `resolveDeviceSid` 回调由逗号表达式改为块语句，并在设备注册前新增 `relay-unavailable` 检查；本地模式的短路改为在块首返回常量，开关关闭时保留该检查与原注册路径。
+- 六处替换锚点与压缩名映射按发行包的编译产物逐个核对，并用解析器确认注入点的名字都解析到预期声明；上一包的旧名在新包里仍是别的有效绑定，契约测试逐名拒绝。
+- 隔离宿主通过无登录冷启动（约 2.4 秒完成配对）、两次网关重启后重配对、`probeHost` 附着、stdio 只读查询和关闭模式的对照；真实包副本通过补丁应用和逐字节还原。
+
+### Bug 修复
+
+- 跨版本残留且可清理时，`prepare`、`apply`、`restore` 的拒绝原因不再误报“未登记该原包摘要”，改为说明补丁状态记录属于另一个安装包并给出 forget 出路；退出码分类与 `staleState` 字段不变。
+
+> **联网边界**：local-only 的远控链路走回环。ZCode 自身的更新检查、配置拉取与遥测仍会产生到外部 443 的连接，主进程另有周期性短连接，用途未确证。本轮未验证完全离线、在线 relay、手机远控或 MCP 写工具。
+
+> **使用说明**：升级 common 不会改写 ZCode。启用 local-only 时，先用 setup 生成命令，退出目标 Desktop 后再应用。
+
 ## [0.12.2] - 2026-12-15
 
 local-only 新增 Windows x64 ZCode `4.2.1.11467` 适配，并在隔离宿主验证了无登录本地链路和网关重连。
@@ -435,6 +456,7 @@ local-only 新增 Windows ZCode `3.18.1.10376` 适配，setup 可为这一发行
 > **联网边界**：local-only 免除官方远控连接，模型服务与套餐查询仍需相应服务可达。日常安装与在线 relay 的实际用户验收独立于隔离开发验证。
 
 <!-- 变更链接 -->
+[0.12.3]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.15...plugins-2026.12.29
 [0.12.2]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.10...plugins-2026.12.15
 [0.12.1]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.09...plugins-2026.12.10
 [0.12.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.04...plugins-2026.12.09

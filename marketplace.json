@@ -4,7 +4,7 @@
     {
       "name": "suian-zcode-common",
       "icon": "https://raw.githubusercontent.com/ONEGAYI/ZCode-Plugins/master/assets/icons/suian-zcode-common.png",
-      "version": "0.12.2",
+      "version": "0.12.3",
       "source": {
         "source": "url",
         "type": "zip",
