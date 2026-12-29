@@ -1,5 +1,28 @@
 # 更新日志
 
+## [0.12.3] - 2026-12-29
+
+local-only 新增 Windows x64 ZCode `4.2.3.14219` 适配，并更正了跨版本残留时补丁命令的拒绝原因。新包在隔离宿主通过了无登录本地链路、网关重启恢复、stdio 只读查询和关闭模式对照。
+
+### 新增
+
+**Windows 4.2.3.14219 适配（[#265](https://github.com/ONEGAYI/ZCode-Plugins/pull/265)）**
+
+- setup 按 exe 完整版本和原版 `app.asar` 摘要自动选档，十三份旧档案保持可用。
+- 本包的 `resolveDeviceSid` 回调由逗号表达式改为块语句，并在设备注册前新增 `relay-unavailable` 检查；本地模式的短路改为在块首返回常量，开关关闭时保留该检查与原注册路径。
+- 六处替换锚点与压缩名映射按发行包的编译产物逐个核对，并用解析器确认注入点的名字都解析到预期声明；上一包的旧名在新包里仍是别的有效绑定，契约测试逐名拒绝。
+- 隔离宿主通过无登录冷启动（约 2.4 秒完成配对）、两次网关重启后重配对、`probeHost` 附着、stdio 只读查询和关闭模式的对照；真实包副本通过补丁应用和逐字节还原。
+
+### Bug 修复
+
+- 跨版本残留且可清理时，`prepare`、`apply`、`restore` 的拒绝原因不再误报“未登记该原包摘要”，改为说明补丁状态记录属于另一个安装包并给出 forget 出路；退出码分类与 `staleState` 字段不变。
+
+> **联网边界**：local-only 的远控链路走回环。ZCode 自身的更新检查、配置拉取与遥测仍会产生到外部 443 的连接，主进程另有周期性短连接，用途未确证。本轮未验证完全离线、在线 relay、手机远控或 MCP 写工具。
+
+> **使用说明**：升级 common 不会改写 ZCode。启用 local-only 时，先用 setup 生成命令，退出目标 Desktop 后再应用。
+
+> **发布验证**：在候选提交 `004b463` 上根级发布工具契约测试 94 项、common 完整测试 541 项各运行一次，全部通过。插件 ZIP 与 Windows x64 四插件离线包已通过匿名下载核验，另用不带凭据的下载独立核对，摘要与发布记录一致。离线包素材优先取本地缓存，只有 app-mcp 0.13.0 的 ZIP 未命中、下载后摘要一致并写回。隔离数据根验收：用包内便携 Node.js 与随包 `zcode.cjs` 从离线包安装四插件，版本、启用状态与依赖检查通过；已安装的 common 0.12.3 与本轮构建一致，对本机 `4.2.3.14219` 原包只读选档正确（`windows-4.2.3.14219-b83a5db5`），状态为原版，发行目录含十四份档案。未在日常宿主升级插件或应用补丁，未调用 MCP 写工具，未用在线 relay 与手机远端验证。
+
 ## [0.12.2] - 2026-12-15
 
 local-only 新增 Windows x64 ZCode `4.2.1.11467` 适配，并在隔离宿主验证了无登录本地链路和网关重连。
@@ -435,6 +458,7 @@ local-only 新增 Windows ZCode `3.18.1.10376` 适配，setup 可为这一发行
 > **联网边界**：local-only 免除官方远控连接，模型服务与套餐查询仍需相应服务可达。日常安装与在线 relay 的实际用户验收独立于隔离开发验证。
 
 <!-- 变更链接 -->
+[0.12.3]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.15...plugins-2026.12.29
 [0.12.2]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.10...plugins-2026.12.15
 [0.12.1]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.09...plugins-2026.12.10
 [0.12.0]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.04...plugins-2026.12.09

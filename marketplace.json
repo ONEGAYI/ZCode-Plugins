@@ -4,12 +4,12 @@
     {
       "name": "suian-zcode-common",
       "icon": "https://raw.githubusercontent.com/ONEGAYI/ZCode-Plugins/master/assets/icons/suian-zcode-common.png",
-      "version": "0.12.2",
+      "version": "0.12.3",
       "source": {
         "source": "url",
         "type": "zip",
-        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.12.15/suian-zcode-common-0.12.2.zip",
-        "sha256": "5419222ccfbb6b641aff0eba0ba3b216cdaaec2bbb8e133d7dcb0626e478344a",
+        "url": "https://github.com/ONEGAYI/ZCode-Plugins/releases/download/plugins-2026.12.29/suian-zcode-common-0.12.3.zip",
+        "sha256": "df5eeed54d9693a476f83660405bb45b6ce7ad3fa55484c1126705d5c7973547",
         "stripRoot": false
       },
       "description": "ZCode 插件共用的网关、监听、官方 V4 协议、通知、初始化与依赖完整性检查能力"
