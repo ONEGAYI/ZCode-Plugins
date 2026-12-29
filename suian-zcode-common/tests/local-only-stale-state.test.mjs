@@ -135,6 +135,28 @@ test('升级后残留旧版状态与备份：status 单独识别，默认 apply 
   assert.equal(patched.staleState, null);
 });
 
+test('可清理的残留被写命令拒绝时，原因说明记录属于另一个安装包，不再误报为“摘要未登记”', async t => {
+  const { options, asarPath, backup, state, oldCandidateDir } = await upgradedInstall(t);
+  const before = await readAll([asarPath, backup, state]);
+  const refused = [
+    await patch.patchPrepare({ ...options(), outDir: join(await scratchDir(t, 'lo-stale-wording-'), 'candidate') }),
+    await patch.patchApply({ ...options(), candidateDir: oldCandidateDir }),
+    await patch.patchRestore(options()),
+  ];
+  for (const result of refused) {
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'digest_mismatch', '退出码分类不变');
+    // 记录里的原版摘要本身已登记，选档失败是因为记录属于旧包：不能沿用 selectProfile 的“未登记该原包摘要”，那会把用户引向等待适配而不是清理。
+    assert.doesNotMatch(result.reason, /未登记该原包摘要/);
+    assert.match(result.reason, /补丁状态记录属于另一个安装包（记录 4\.1\.2\.11125）/);
+    assert.match(result.reason, /当前安装的 4\.2\.0\.11320 是已登记原版/);
+    assert.match(result.reason, /先执行 forget 清理（默认预演，加 --yes 删除），再重新/);
+    assert.equal(result.staleState.cleanupAvailable, true);
+  }
+  assert.match(refused[1].reason, /^目标包不匹配（准备后被升级或其它工具修改）：补丁状态记录属于另一个安装包/, 'apply 保留自己的前缀');
+  assert.deepEqual(await readAll([asarPath, backup, state]), before, '拒绝不改动任何文件');
+});
+
 test('备份与状态记录的原包不符时，forget 把备份和它的状态记录一起保留并报人工核对', async t => {
   const { options, asarPath, backup, state } = await upgradedInstall(t);
   const tampered = Buffer.concat([await readFile(backup), Buffer.from('tampered')]);

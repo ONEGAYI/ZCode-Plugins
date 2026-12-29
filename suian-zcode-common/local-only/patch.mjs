@@ -395,14 +395,26 @@ function staleReport(stale) {
   };
 }
 
-// 失败时的对外回执：保持原有分类与文案，只在存在残留时补上处置提示。
+// 失败时的对外回执：保持原有分类，存在残留时补上处置提示。
 function refusal(inspected, prefix = '') {
   const stale = inspected.stale;
-  const advice = !stale ? ''
-    : stale.cleanupAvailable
-      ? `；检测到升级遗留的补丁状态（记录 ${stale.recordedExeFileVersion}），当前包是已登记原版：先执行 forget 清理（默认预演，加 --yes 删除），再重新 prepare`
-      : `；补丁状态与当前包不符，不提供自动清理：${stale.reason}`;
-  return { ok: false, code: inspected.code, reason: prefix + inspected.reason + advice, ...(stale ? { staleState: staleReport(stale) } : {}) };
+  if (!stale) return { ok: false, code: inspected.code, reason: prefix + inspected.reason };
+  if (stale.cleanupAvailable) {
+    // 可清理的残留：选档失败是因为记录属于另一个安装包，记录里的原版摘要本身已登记。
+    // 这里不沿用 selectProfile 的“未登记该原包摘要”，那会把用户引向等待适配而不是清理。
+    return {
+      ok: false,
+      code: inspected.code,
+      reason: `${prefix}补丁状态记录属于另一个安装包（记录 ${stale.recordedExeFileVersion}），当前安装的 ${stale.installedExeFileVersion} 是已登记原版，与记录不符；先执行 forget 清理（默认预演，加 --yes 删除），再重新操作`,
+      staleState: staleReport(stale),
+    };
+  }
+  return {
+    ok: false,
+    code: inspected.code,
+    reason: prefix + inspected.reason + `；补丁状态与当前包不符，不提供自动清理：${stale.reason}`,
+    staleState: staleReport(stale),
+  };
 }
 
 // 目标识别：解析当前包身份、读取状态记录、按“状态里的原包身份”选档，并判定记录是否为跨版本残留。
