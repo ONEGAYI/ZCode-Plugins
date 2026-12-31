@@ -1,5 +1,15 @@
 # 更新日志
 
+## 未发布
+
+### Bug 修复
+
+- [#268](https://github.com/ONEGAYI/ZCode-Plugins/issues/268)：修复 V2 relay 协商共享终端策略后，本地 RPC 一接入就断线或手机建桥时内部握手超时。已用 4.2.3、4.2.4 原包传输代码验证回环链路，线上手机扫码待验。已停止的 Desktop 远控需在激活新版网关后重新开启。
+
+### 新增
+
+- local-only 增加 Windows x64 `4.2.4.14551` 精确档案，保留原有 14 份。隔离副本已通过无登录冷启动、网关重启恢复、关闭开关对照和还原。[验证记录](../suian-zcode-app-mcp/docs/local-only/25-windows-4.2.4-candidate.md)
+
 ## [0.12.3] - 2026-12-29
 
 local-only 新增 Windows x64 ZCode `4.2.3.14219` 适配，并更正了跨版本残留时补丁命令的拒绝原因。新包在隔离宿主通过了无登录本地链路、网关重启恢复、stdio 只读查询和关闭模式对照。

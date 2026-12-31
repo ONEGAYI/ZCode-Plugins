@@ -41,7 +41,7 @@ async function fixture(t, pairStatus = 'matched', options = {}) {
   let phone;
   const ack = once(desktop, 'message');
   if (accepted) { [phone] = await accepted; phone.send(JSON.stringify({ type: 'auth_ack', pair_status: pairStatus,
-    ...(options.gateway?.relayProtocolVersion === 2 ? { device_sid: 'd_fixture-v2', server_ts: Math.floor(Date.now() / 1000) } : {}) })); }
+    ...(options.gateway?.relayProtocolVersion === 2 ? { device_sid: 'd_fixture-v2', server_ts: Math.floor(Date.now() / 1000), ...options.negotiated } : {}) })); }
   else desktop.send(JSON.stringify({ type: 'auth_init', role: 'device', device_sid: 'd_fixture-existing' }));
   await ack;
   const requests = [], bridgeOpens = [], desktopMessages = [], phoneMessages = [], relayErrors = [];
@@ -63,6 +63,15 @@ async function fixture(t, pairStatus = 'matched', options = {}) {
     phoneMessages.push(incoming);
     if (options.relayRejectsPeerlessData && !relayPeerOnline && incoming.type === 'data') peerlessData.push(incoming);
   });
+  // 4.2.3/4.2.4 原包的协商分支：matched 必须有合法 SID，data 必须与当前配对一致。
+  let transportSid = options.negotiated?.terminal_sid;
+  if (options.negotiated) {
+    const send = desktop.send.bind(desktop);
+    desktop.send = data => {
+      const m = JSON.parse(data);
+      send(m.type === 'data' ? JSON.stringify({ terminal_sid: transportSid, ...m }) : data);
+    };
+  }
   let identity, assembler, physical = 1, message = 1, helloIssued = false, boundClientId;
   let desktopPaired = pairStatus === 'matched', retiredBridge, terminalClientSessionId;
   const respond = (header, body) => {
@@ -76,7 +85,12 @@ async function fixture(t, pairStatus = 'matched', options = {}) {
     // Desktop 对 relay 的 INTERNAL 关闭连接后重连；夹具只建模关闭。
     if (options.reconnectOnRelayError && incoming.type === 'error' && incoming.code === 'INTERNAL') { desktop.close(); return; }
     if (incoming.type === 'pair_status_ack') {
-      if (options.gateway?.relayProtocolVersion === 2 && Object.keys(incoming).some(key => !['type', 'terminal_sid', 'pair_status', 'server_ts'].includes(key))) return;
+      if (options.gateway?.relayProtocolVersion === 2 && Object.keys(incoming).some(key => !['type', 'terminal_sid', 'terminal_source', 'pair_status', 'server_ts'].includes(key))) return;
+      if (options.negotiated) {
+        if (incoming.pair_status === 'matched' && !/^t_[1-9A-HJ-NP-Za-km-z]{16,22}$/.test(incoming.terminal_sid)) { desktop.close(); return; }
+        if (incoming.pair_status === 'waiting' && incoming.terminal_sid) { desktop.close(); return; }
+        transportSid = incoming.terminal_sid;
+      }
       const wasPaired = desktopPaired;
       desktopPaired = incoming.pair_status === 'matched';
       if (options.retireBridgeOnUnpaired && !desktopPaired && identity) {
@@ -90,6 +104,7 @@ async function fixture(t, pairStatus = 'matched', options = {}) {
     }
     // V2 auth_ack 只在首次鉴权时生效；后续配对变化由 pair_status_ack 驱动。
     if (options.gateway?.relayProtocolVersion === 2 && incoming.type === 'data' && !desktopPaired) return;
+    if (options.negotiated && incoming.type === 'data' && incoming.terminal_sid !== transportSid) return;
     const p = incoming.payload;
     if (p?.zcode_type === 'bootstrap-request') {
       // 3.17.1 的 bootstrap 会更新终端归属；缺失或更换身份时销毁当前桥。
@@ -565,6 +580,155 @@ test('V2 终端身份随真实配对更新，虚拟配对不能复活旧手机�
       assert.deepEqual(f.faults, event === 'relay-error' ? ['Error'] : []);
     });
   }
+});
+
+test('V2 #268 协商终端策略后，虚拟配对、真实手机和本地桥分别使用正确的传输标识', async t => {
+  const phoneA = 't_123456789ABCDEFG', phoneB = 't_BCDEFGHJKLMNPQRS';
+  const setup = async (t, paired = false, policy = 'shared') => {
+    const f = await fixture(t, paired ? 'matched' : 'waiting', {
+      gateway: { relayProtocolVersion: 2 }, terminalOwnerHost: true, mobileTaskView: true,
+      negotiated: { terminal_policy: policy, terminal_sid: paired ? phoneA : '' },
+    });
+    const dir = await mkdtemp(join(tmpdir(), 'zcode-negotiated-'));
+    t.after(() => rm(dir, { recursive: true }));
+    const gatewayConfigPath = join(dir, 'config.json');
+    await writeFile(gatewayConfigPath, JSON.stringify({ version: 1, port: Number(new URL(f.gateway.url).port), control_token: 'fixture-rpc-token' }));
+    const { connectHost } = await import('../gateway-client.mjs');
+    const attach = async () => {
+      const client = await connectHost({ workspacePath: workspace, gatewayConfigPath, handshakeTimeoutMs: 1000 });
+      t.after(() => client.close());
+      return client;
+    };
+    const pair = (sid, source) => f.phone.send(JSON.stringify({ type: 'pair_status_ack', pair_status: sid ? 'matched' : 'waiting',
+      terminal_sid: sid, terminal_source: source, server_ts: 1 }));
+    const send = (sid, payload, source) => f.phone.send(JSON.stringify({ type: 'data', terminal_sid: sid, terminal_source: source, payload, server_ts: 1 }));
+    const bootstrap = (sid, requestId, source) => send(sid, { zcode_type: 'bootstrap-request', requestId, terminalClientSessionId: 'page-' + requestId }, source);
+    return { ...f, pair, send, bootstrap, attach };
+  };
+
+  await t.test('waiting 后立即 attach，心跳与并发客户端保留同一标识；本地数据不发往上游', { timeout: 4000 }, async t => {
+    const f = await setup(t);
+    const host = await f.attach();
+    const matched = () => f.desktopMessages.filter(m => m.pair_status === 'matched');
+    const sid = matched()[0].terminal_sid;
+    assert.match(sid, /^t_[1-9A-HJ-NP-Za-km-z]{16,22}$/);
+    assert.notEqual(f.bridgeOpens[0].terminalClientSessionId, sid);
+    f.pair('');
+    await until(() => matched().length >= 2);
+    const second = await f.attach();
+    host.close();
+    const call = second.call('fixture', 'test');
+    await until(() => f.requests.length === 1);
+    f.respond([201, f.requests[0][0][1]], 'ok');
+    assert.equal(await call, 'ok');
+    second.close();
+    await until(() => f.desktopMessages.at(-1).pair_status === 'waiting');
+    assert.ok(!f.desktopMessages.at(-1).terminal_sid);
+    assert.ok(f.desktopMessages.filter(m => m.type === 'data' || m.pair_status === 'matched').every(m => m.terminal_sid === sid));
+    assert.ok(f.desktopMessages.some(m => m.payload?.zcode_type === 'rpc-frame-ack'));
+    assert.deepEqual(f.phoneMessages, []);
+    assert.deepEqual(f.faults, []);
+  });
+
+  await t.test('手机先配对：过滤错端、缺标识和来源不符的消息；内部建桥和手机 ACK 同样带标识', { timeout: 3500 }, async t => {
+    const f = await setup(t, true);
+    f.bootstrap(phoneB, 'wrong');
+    f.bootstrap(undefined, 'missing');
+    f.bootstrap(phoneA, 'wrong-source', 'app_bot');
+    f.bootstrap(phoneA, 'right');
+    const identity = { bridgeSessionId: 'mobile', bridgeGeneration: 1 };
+    f.send(phoneA, { zcode_type: 'workspace-bridge-open', requestId: 'open', workspaceKey: workspace, terminalClientSessionId: 'page-right', ...identity });
+    await until(() => f.phoneMessages.some(m => m.payload?.zcode_type === 'workspace-bridge-ready'));
+    for (const frame of encode(pack([100, 7, 'fixture', 'phone-call'], []), { ...identity, firstPhysicalSeq: 1, messageSeq: 1 })) f.send(phoneA, frame);
+    await until(() => f.requests.length === 1 && f.phoneMessages.some(m => m.payload?.zcode_type === 'rpc-frame-ack'));
+    f.respond([201, f.requests[0][0][1]], 'ok');
+    await f.attach();
+    assert.deepEqual(f.phoneMessages.filter(m => m.payload?.zcode_type === 'bootstrap-response').map(m => m.payload.requestId), ['right']);
+    assert.ok(f.phoneMessages.every(m => m.terminal_sid === phoneA && !m.terminal_source));
+    assert.ok(f.desktopMessages.filter(m => m.type === 'data').every(m => m.terminal_sid === phoneA));
+    assert.equal(f.bridgeOpens.length, 1);
+    assert.deepEqual(f.faults, []);
+  });
+
+  await t.test('本地在途时手机上线、换端、失配与重连：不换物理桥、不重复发信、不把迟到回复发给新手机', { timeout: 4000 }, async t => {
+    const f = await setup(t);
+    const host = await f.attach();
+    const sid = f.desktopMessages[0].terminal_sid;
+    const pending = host.call('fixture', 'once').catch(e => e);
+    await until(() => f.requests.length === 1);
+    f.pair(phoneA);
+    f.bootstrap(phoneA, 'first');
+    await until(() => f.phoneMessages.some(m => m.payload?.requestId === 'first'));
+    f.send(phoneA, { zcode_type: 'platform-request', requestId: 'late' });
+    await until(() => f.desktopMessages.some(m => m.payload?.zcode_type === 'platform-request'));
+    const oldId = f.desktopMessages.find(m => m.payload?.zcode_type === 'platform-request').payload.requestId;
+    f.send(phoneA, { zcode_type: 'platform-request', requestId: 'late' });
+    await until(() => f.desktopMessages.filter(m => m.payload?.zcode_type === 'platform-request').length === 2);
+    assert.equal(f.desktopMessages.at(-1).payload.requestId, oldId, '同一手机重复使用请求号时，不能换成两个不同的请求号');
+    f.pair(phoneB);
+    f.bootstrap(phoneA, 'stale');
+    f.bootstrap(phoneB, 'second');
+    await until(() => f.phoneMessages.some(m => m.payload?.requestId === 'second'));
+    f.desktop.send(JSON.stringify({ type: 'data', terminal_sid: sid, payload: { zcode_type: 'platform-response', requestId: oldId } }));
+    f.pair('');
+    f.phone.send('{"type":"error","code":"INTERNAL"}');
+    f.pair(phoneB);
+    f.bootstrap(phoneB, 'back');
+    await until(() => f.phoneMessages.some(m => m.payload?.requestId === 'back'));
+    f.respond([201, f.requests[0][0][1]], 'ok');
+    assert.equal(await pending, 'ok');
+    assert.equal(f.requests.length, 1);
+    assert.deepEqual(f.phoneMessages.filter(m => m.payload?.requestId).map(m => [m.payload.requestId, m.terminal_sid]),
+      [['first', phoneA], ['second', phoneB], ['back', phoneB]]);
+    assert.ok(f.desktopMessages.every(m => m.terminal_sid === sid));
+    assert.deepEqual(f.faults, []);
+  });
+
+  await t.test('本地客户端在会话查询中退出：回到 waiting 后再次附着不换掉仍在用的桥', { timeout: 4000 }, async t => {
+    const f = await setup(t);
+    const leaving = new WebSocket(f.gateway.url.replace('/ws', '/rpc'), { headers: { Authorization: 'Bearer fixture-rpc-token' } });
+    t.after(() => leaving.terminate());
+    await once(leaving, 'open');
+    leaving.send(JSON.stringify({ type: 'attach', workspace_path: workspace, session_id: 'session_query' }));
+    await until(() => f.requests.some(([h]) => h[3] === 'getTaskMeta'));
+    const sid = f.desktopMessages[0].terminal_sid;
+    leaving.close();
+    await until(() => f.desktopMessages.at(-1).pair_status === 'waiting');
+    const count = f.desktopMessages.length;
+    f.pair('');
+    await until(() => f.desktopMessages.length > count);
+    await f.attach();
+    assert.equal(f.desktopMessages.filter(m => m.pair_status === 'matched').at(-1).terminal_sid, sid);
+    assert.equal(f.bridgeOpens.length, 1);
+    f.respond([201, f.requests[0][0][1]], { taskId: 'session_query', workspacePath: workspace });
+  });
+
+  await t.test('手机先到，本地接入后切换为 app_bot：终止本地请求，不能透传迟到的本地响应', { timeout: 4000 }, async t => {
+    const f = await setup(t, true);
+    await f.attach();
+    const localId = f.desktopMessages.find(m => m.payload?.zcode_type === 'bootstrap-request').payload.requestId;
+    f.pair(phoneB, 'app_bot');
+    await until(() => f.desktopMessages.some(m => m.terminal_sid === phoneB));
+    f.desktop.send(JSON.stringify({ type: 'data', terminal_sid: phoneA,
+      payload: { zcode_type: 'bootstrap-response', requestId: localId, success: true } }));
+    f.desktop.send(JSON.stringify({ type: 'data', terminal_sid: phoneB, payload: { zcode_type: 'mobile-task-view-request' } }));
+    await until(() => f.phoneMessages.some(m => m.terminal_sid === phoneB));
+    assert.deepEqual(f.phoneMessages.map(m => m.terminal_sid), [phoneB]);
+    assert.equal(f.desktopMessages.at(-1).terminal_source, 'app_bot');
+  });
+
+  await t.test('app_bot_only 保留官方通道，不把本地调用配成机器人', { timeout: 3000 }, async t => {
+    const f = await setup(t, false, 'app_bot_only');
+    const local = new WebSocket(f.gateway.url.replace('/ws', '/rpc'), { headers: { Authorization: 'Bearer fixture-rpc-token' } });
+    t.after(() => local.terminate());
+    const outcome = await Promise.race([once(local, 'close').then(([code]) => code), once(f.desktop, 'message').then(() => 'unexpected')]);
+    assert.equal(outcome, 1008);
+    f.pair(phoneA, 'app_bot');
+    f.bootstrap(phoneA, 'bot', 'app_bot');
+    await until(() => f.desktopMessages.some(m => m.payload?.requestId === 'bot'));
+    assert.equal(f.desktopMessages.at(-1).terminal_source, 'app_bot');
+    assert.equal(f.desktopMessages.at(-1).terminal_sid, phoneA);
+  });
 });
 
 test('V2 首次心跳前本地插件即可附着，配对通知不能重复使用 auth_ack', { timeout: 2500 }, async t => {
