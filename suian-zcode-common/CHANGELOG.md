@@ -1,10 +1,13 @@
 # 更新日志
 
-## 未发布
+## [0.12.4] - 2026-12-31
+
+本次只需更新 common。使用在线 relay 的用户不需要打 local-only 补丁。更新插件后，在 common 的 setup 中重载网关，核对运行版本为 `0.12.4`；若桌面远控已经停止，请再关开一次「远程控制」。
 
 ### Bug 修复
 
-- [#268](https://github.com/ONEGAYI/ZCode-Plugins/issues/268)：修复 V2 relay 协商共享终端策略后，本地 RPC 一接入就断线或手机建桥时内部握手超时。已用 4.2.3、4.2.4 原包传输代码验证回环链路，线上手机扫码待验。已停止的 Desktop 远控需在激活新版网关后重新开启。
+- 修复 V2 relay 协商共享终端策略后，无手机时本地 RPC 刚接入就断线、已配对时网关代发的建桥握手被忽略的问题。手机换端时保留正在使用的本地桥，迟到的回复不转给新手机。机器人专用通道不与本地调用混用。[#268](https://github.com/ONEGAYI/ZCode-Plugins/issues/268) · [#269](https://github.com/ONEGAYI/ZCode-Plugins/pull/269)
+- 用 Windows 4.2.3、4.2.4 原包传输代码和回环中继验证。4.2.4 无手机时由 4 次全断变为 4 次全部附着成功；模拟手机完成握手和建桥。线上中继与真实手机扫码仍待实测。
 
 ### 新增
 
@@ -468,6 +471,7 @@ local-only 新增 Windows ZCode `3.18.1.10376` 适配，setup 可为这一发行
 > **联网边界**：local-only 免除官方远控连接，模型服务与套餐查询仍需相应服务可达。日常安装与在线 relay 的实际用户验收独立于隔离开发验证。
 
 <!-- 变更链接 -->
+[0.12.4]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.29...plugins-2026.12.31
 [0.12.3]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.15...plugins-2026.12.29
 [0.12.2]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.10...plugins-2026.12.15
 [0.12.1]: https://github.com/ONEGAYI/ZCode-Plugins/compare/plugins-2026.12.09...plugins-2026.12.10
