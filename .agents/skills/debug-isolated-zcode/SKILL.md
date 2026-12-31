@@ -62,7 +62,8 @@ Windows 副本仍会自动注册当前用户的 `zcode:` 协议和右键菜单�
 | 轮次失败、受控服务零调用 | K20、K28 |
 | `probeHost` 报 Invalid workspace attachment | K17 |
 | 网关健康检查失败 / 连不上 | K7、K15、K24 |
-| 空闲后附着报协议错误、terminal-owner-ended | K30 |
+| 附着报协议错误、terminal-owner-ended | K30、K35 |
+| 刚接入就断开（1005 / relay-unavailable），或配对后建桥超时 | K36 |
 | 网络证据判读（TUN、更新器直连、官方连接判定） | K6、K32 |
 | 会话库 `unable to open database file` | K16 |
 | 启动器静默失败 / JSON 解析错 | K2、K11 |
