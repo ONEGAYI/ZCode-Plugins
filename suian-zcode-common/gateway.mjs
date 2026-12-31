@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -15,6 +15,13 @@ export const OFFICIAL_RELAY_V2 = 'wss://zcode.z.ai/api/v1/remote/ws2';
 
 // V2 wire 时间戳一律为 Unix 秒；毫秒会被客户端 schema 拒绝并静默丢帧。
 const unixNow = () => Math.floor(Date.now() / 1000);
+
+// 4.2.3/4.2.4 的 V2 shared 协商要求 matched 和后续 data 指向同一终端。
+// 这是回环侧的路由标签，不是凭据、页面归属或 relay 分配的手机标识。
+function localTerminalSid() {
+  const alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  return 't_' + Array.from({ length: 22 }, () => alphabet[randomInt(alphabet.length)]).join('');
+}
 
 // JSON 只用于观察路由字段；其他文本和二进制消息仍作为不透明数据转发。
 function envelope(data, isBinary) {
@@ -81,6 +88,7 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
   rpcServer.on('connection', socket => {
     if (!active?.authenticated) { socket.close(1013, 'Desktop is not authenticated'); return; }
     const connection = active;
+    if (connection.botOnly || connection.botPaired) { socket.close(1008, 'Desktop terminal reserved for app bot'); return; }
     connection.localClients.add(socket);
     connection.paired = true;
     if (mode === 'relay' && !connection.phonePaired) connection.sendPairStatus('matched');
@@ -122,14 +130,27 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
       upstream = new WebSocket(address, { headers: deviceId ? { 'X-Device-ID': deviceId } : {} });
     }
     const connection = { desktop, upstream, paired: false, phonePaired: false, authenticated: false, localClients: new Set(), pending: new Map(), localIds: new Set() };
-    connection.sendPairStatus = pair_status => desktop.send(JSON.stringify(relayProtocolVersion === 2
-      ? { type: 'pair_status_ack', pair_status, server_ts: Math.floor(Date.now() / 1000),
-        ...(connection.lastPairAck.terminal_sid === undefined ? {} : { terminal_sid: connection.lastPairAck.terminal_sid }) }
-      : { ...connection.lastPairAck, pair_status }));
-    const sendData = (socket, payload) => socket.send(JSON.stringify({ type: 'data', payload,
-      ...(mode === 'local-only'
-        ? { server_ts: unixNow() }
-        : relayProtocolVersion === 2 ? { [socket === desktop ? 'server_ts' : 'client_ts']: Math.floor(Date.now() / 1000) } : { client_ts: Date.now() }) }));
+    // 上游按真实配对换端；本地使用中固定 Desktop 侧标签，否则 Desktop 会释放整座在用桥。
+    let negotiated = false, desktopSid;
+    // 跨端时按配对代次给 requestId 加前缀。同代重传保持相同编号；换端后旧回复失效，无须缓存请求。
+    let phonePrefix;
+    const holdingBridge = () => connection.localClients.size > 0 || connection.broker.hasBridge();
+    connection.sendPairStatus = pair_status => {
+      if (negotiated && pair_status === 'matched') desktopSid ??= localTerminalSid();
+      if (negotiated && pair_status === 'waiting' && !holdingBridge()) desktopSid = undefined;
+      // 最后一个本地调用方离开时，后台查询可能尚未结束。可保留标签，但 waiting 不能携带它。
+      const terminal_sid = negotiated ? (pair_status === 'matched' ? desktopSid : undefined) : connection.lastPairAck.terminal_sid;
+      desktop.send(JSON.stringify(relayProtocolVersion === 2
+        ? { type: 'pair_status_ack', pair_status, server_ts: unixNow(), terminal_sid }
+        : { ...connection.lastPairAck, pair_status }));
+    };
+    const sendData = (socket, payload) => {
+      const terminal_sid = negotiated ? (socket === desktop ? desktopSid : connection.phoneTerminalSid) : undefined;
+      if (negotiated && (!terminal_sid || connection.botPaired)) return;
+      socket.send(JSON.stringify({ type: 'data', payload, terminal_sid,
+        ...(mode === 'local-only' ? { server_ts: unixNow() }
+          : relayProtocolVersion === 2 ? { [socket === desktop ? 'server_ts' : 'client_ts']: unixNow() } : { client_ts: Date.now() }) }));
+    };
     // 3.17.1 换终端归属会销毁物理桥。手机页面可以重建，共享桥的归属在本地使用者退出前保持稳定。
     const withTerminalOwner = (payload, phoneBootstrap = false) => {
       if (relayProtocolVersion !== 2 || !['bootstrap-request', 'workspace-bridge-open'].includes(payload.zcode_type)) return payload;
@@ -210,6 +231,8 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
           return;
         }
       }
+      if (mode === 'relay' && relayProtocolVersion === 2 && message?.type === 'auth_init') connection.botOnly = message.terminal_policy === 'app_bot_only';
+      if (negotiated && message?.type === 'data' && (!desktopSid || message.terminal_sid !== desktopSid)) return;
       if (local) {
         const pending = connection.pending.get(payload.requestId);
         if (pending) {
@@ -221,7 +244,7 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
         // 超时、配对结束后的迟到回复也属于本地请求，不发往手机。
         return;
       }
-      if (message?.type === 'data' && payload) {
+      if (message?.type === 'data' && payload && !connection.botOnly && !connection.botPaired) {
         try { if (connection.broker.desktopPayload(payload)) return; }
         catch (error) {
           const failed = Object.assign(new Error('原 Host RPC 协议错误，已提交操作结果可能未知', { cause: error }), { code: 'gateway_rpc_protocol_error' });
@@ -230,6 +253,18 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
         }
       }
       if (mode === 'local-only') return;
+      if (negotiated && message?.type === 'data') {
+        // 虚拟配对产生的手机通知到此为止。跨端映射时只转发当前手机自己的响应。
+        if (!connection.phonePaired) return;
+        if (desktopSid !== connection.phoneTerminalSid) {
+          if (typeof payload?.zcode_type === 'string' && payload.zcode_type.endsWith('-response')) {
+            if (!phonePrefix || typeof payload.requestId !== 'string' || !payload.requestId.startsWith(phonePrefix)) return;
+            message.payload = { ...payload, requestId: payload.requestId.slice(phonePrefix.length) };
+          }
+          message.terminal_sid = connection.phoneTerminalSid;
+          data = JSON.stringify(message);
+        }
+      }
       if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary: isBinary });
       else queued.push([data, isBinary]);
     });
@@ -244,21 +279,43 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
       const message = envelope(data, isBinary);
       onTraffic({ from: 'upstream', type: message?.type ?? null, zcodeType: message?.payload?.zcode_type ?? null, pairStatus: message?.pair_status ?? null, local: false });
       if (message?.type === 'auth_ack' || message?.type === 'pair_status_ack') {
-        if (message.type === 'auth_ack') connection.authenticated = true;
-        let phoneIdentityEnded = false;
-        // relay 的 terminal_sid 只用于识别终端更换，不是 bootstrap 的 terminalClientSessionId。
-        if (message.pair_status !== 'matched' || (message.terminal_sid !== undefined && connection.phoneTerminalSid !== undefined && message.terminal_sid !== connection.phoneTerminalSid)) {
-          connection.terminalClientSessionId = undefined;
-          phoneIdentityEnded = true;
+        if (message.type === 'auth_ack') {
+          connection.authenticated = true;
+          negotiated = relayProtocolVersion === 2 && message.terminal_policy === 'shared';
+          if (relayProtocolVersion === 2 && message.terminal_policy === 'app_bot_only') connection.botOnly = true;
         }
-        connection.phoneTerminalSid = message.pair_status === 'matched' ? message.terminal_sid ?? connection.phoneTerminalSid : undefined;
+        const matched = message.pair_status === 'matched';
+        const bot = negotiated && matched && message.terminal_source === 'app_bot';
+        const changed = matched && (negotiated
+          ? message.terminal_sid !== connection.phoneTerminalSid || bot !== connection.botPaired
+          : message.terminal_sid !== undefined && connection.phoneTerminalSid !== undefined && message.terminal_sid !== connection.phoneTerminalSid);
+        const phoneIdentityEnded = !matched || changed;
+        if (phoneIdentityEnded) {
+          connection.terminalClientSessionId = undefined;
+          phonePrefix = undefined;
+          if (!matched || negotiated) connection.broker.phoneDisconnected();
+        }
+        if (bot && !connection.botPaired) {
+          // 机器人有独立来源与访问策略，不能与普通手机、本地工作区混用。
+          const reserved = new Error('Desktop terminal reserved for app bot');
+          rejectPending(reserved);
+          connection.broker.close(reserved);
+          connection.localClients.clear();
+        }
+        connection.botPaired = bot;
+        if (negotiated && (!desktopSid || (phoneIdentityEnded && !holdingBridge()))) {
+          desktopSid = matched ? message.terminal_sid : undefined;
+        }
+        connection.phoneTerminalSid = matched ? message.terminal_sid ?? connection.phoneTerminalSid : undefined;
         connection.lastPairAck = message;
-        connection.phonePaired = message.pair_status === 'matched';
-        if (!connection.phonePaired) connection.broker.phoneDisconnected();
+        connection.phonePaired = matched;
         if (phoneIdentityEnded) connection.releaseOwner();
         connection.paired = connection.authenticated && (connection.phonePaired || connection.localClients.size > 0);
         if (!connection.paired) rejectPending(new Error('配对结束'));
         if (connection.authenticated && !connection.phonePaired && connection.localClients.size > 0) { connection.sendPairStatus('matched'); return; }
+        if (negotiated && connection.phonePaired && desktopSid !== message.terminal_sid) {
+          connection.sendPairStatus('matched'); return;
+        }
       }
       // 3.14.4 已鉴权状态下 WRONG_PARAM 非致命，INTERNAL 等待重新配对但不重做鉴权。
       if (message?.type === 'error' && !(connection.authenticated && message.code === 'WRONG_PARAM')) {
@@ -270,6 +327,8 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
         connection.phonePaired = false;
         connection.terminalClientSessionId = undefined;
         connection.phoneTerminalSid = undefined;
+        connection.botPaired = false;
+        phonePrefix = undefined;
         connection.broker.phoneDisconnected();
         connection.releaseOwner();
         connection.paired = connection.authenticated && connection.localClients.size > 0;
@@ -280,6 +339,24 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
         const failed = new Error(`relay error: ${message.code}`);
         reportError(failed, { phase: 'socket', source: 'upstream' });
         connection.broker.close(failed);
+      }
+      if (message?.type === 'data' && (connection.botOnly || connection.botPaired)) {
+        desktop.send(data, { binary: isBinary });
+        return;
+      }
+      if (negotiated && message?.type === 'data') {
+        // 必须在进 broker 前检查，不能把迟到的旧端请求包装成新端的请求。
+        if (!connection.phonePaired || !connection.phoneTerminalSid ||
+            message.terminal_sid !== connection.phoneTerminalSid || message.terminal_source !== undefined) return;
+        if (desktopSid !== connection.phoneTerminalSid) {
+          message.terminal_sid = desktopSid;
+          const p = message.payload;
+          if (typeof p?.zcode_type === 'string' && p.zcode_type.endsWith('-request') && typeof p.requestId === 'string') {
+            phonePrefix ??= randomUUID() + ':';
+            message.payload = { ...p, requestId: phonePrefix + p.requestId };
+          }
+          data = JSON.stringify(message);
+        }
       }
       if (relayProtocolVersion === 2 && connection.phonePaired && message?.type === 'data' && ['bootstrap-request', 'workspace-bridge-open'].includes(message.payload?.zcode_type)) {
         const id = message.payload.terminalClientSessionId;
@@ -303,6 +380,7 @@ export async function startGateway({ mode = 'relay', relayProtocolVersion = 1, u
   await once(http, 'listening');
   function requestBootstrap(connection, timeoutMs = 5000) {
     if (!connection.paired) throw new Error('Desktop 尚未配对');
+    if (connection.botOnly || connection.botPaired) throw new Error('Desktop terminal reserved for app bot');
     const requestId = randomUUID();
     connection.localIds.add(requestId);
     return new Promise((resolve, reject) => {
